@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -15,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -195,33 +199,42 @@ type audiusSearchResponse struct {
 // --------------------------
 
 var (
+	httpClient = &http.Client{
+		Timeout: 12 * time.Second,
+	}
+	streamClient = &http.Client{
+		Timeout: 0,
+	}
 	authMu        sync.RWMutex
 	usersByEmail  = make(map[string]UserRecord)
-	sessions      = make(map[string]string) // retained for compatibility, but JWT is used for auth
+	ytCacheMu     sync.RWMutex
 	ytCache       = make(map[string]string)
+	streamCacheMu sync.RWMutex
 	streamCache   = make(map[string]string)
 	authLimiter   = rate.NewLimiter(rate.Every(15*time.Second), 25)
 	streamLimiter = rate.NewLimiter(rate.Every(time.Second), 60)
+	jwtSecretOnce sync.Once
+	jwtSecretVal  []byte
 )
 
 const (
 	jwtIssuer = "soniccrate"
 )
 
-var (
-	allowedUpstreamHosts = map[string]struct{}{
-		"itunes.apple.com": {},
-		"is1-ssl.mzstatic.com": {},
-		"is2-ssl.mzstatic.com": {},
-		"is3-ssl.mzstatic.com": {},
-		"is4-ssl.mzstatic.com": {},
-		"audius.co": {},
-		"api.audius.co": {},
-		"www.youtube.com": {},
-		"m.youtube.com": {},
-		"i.ytimg.com": {},
-	}
-)
+var allowedUpstreamHosts = map[string]struct{}{
+	"itunes.apple.com":          {},
+	"is1-ssl.mzstatic.com":      {},
+	"is2-ssl.mzstatic.com":      {},
+	"is3-ssl.mzstatic.com":      {},
+	"is4-ssl.mzstatic.com":      {},
+	"is5-ssl.mzstatic.com":      {},
+	"audio-ssl.itunes.apple.com": {},
+	"audius.co":                 {},
+	"api.audius.co":             {},
+	"www.youtube.com":           {},
+	"m.youtube.com":             {},
+	"i.ytimg.com":               {},
+}
 
 var ytVideoRegex = regexp.MustCompile(`"videoId":"([a-zA-Z0-9_-]{11})"`)
 
@@ -230,11 +243,19 @@ var ytVideoRegex = regexp.MustCompile(`"videoId":"([a-zA-Z0-9_-]{11})"`)
 // --------------------------
 
 func getJWTSecret() []byte {
-	secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
-	if secret == "" {
-		secret = "change-me-in-production"
-	}
-	return []byte(secret)
+	jwtSecretOnce.Do(func() {
+		secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+		if secret != "" {
+			jwtSecretVal = []byte(secret)
+			return
+		}
+		buf := make([]byte, 32)
+		if _, err := rand.Read(buf); err != nil {
+			log.Fatalf("failed to generate JWT secret: %v", err)
+		}
+		jwtSecretVal = buf
+	})
+	return jwtSecretVal
 }
 
 func issueJWT(user UserRecord) (string, error) {
@@ -250,7 +271,10 @@ func issueJWT(user UserRecord) (string, error) {
 }
 
 func verifyJWT(tokenString string) jwt.MapClaims {
-	token, err := jwt.Parse(tokenString, jwt.SigningMethodHS256, func(token *jwt.Token) (interface{}) {
+	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
 		return getJWTSecret(), nil
 	})
 	if err != nil || !token.Valid {
@@ -294,7 +318,10 @@ func authenticateRequest(r *http.Request) (UserRecord, bool) {
 }
 
 func setCORSHeaders(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	origin := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
+	if origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+	}
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range")
 }
@@ -349,7 +376,6 @@ func validateUpstreamURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("disallowed host: %s", host)
 	}
 
-	// reject obvious internal/private targets
 	addrs, err := net.LookupIP(host)
 	if err == nil {
 		for _, ip := range addrs {
@@ -375,6 +401,9 @@ func hashPassword(password string) string {
 }
 
 func verifyPassword(password, hash string) bool {
+	if hash == "" {
+		return false
+	}
 	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
 	return err == nil
 }
@@ -402,14 +431,21 @@ func loadUsersFromDisk() {
 	authMu.Lock()
 	defer authMu.Unlock()
 
-	data, err := os.ReadFile(usersFilePath())
+	path := usersFilePath()
+	if info, err := os.Stat(path); err == nil && (info.Mode().Perm()&0077) != 0 {
+		_ = os.Chmod(path, 0600)
+	}
+
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
 	var list []UserRecord
 	if err := json.Unmarshal(data, &list); err == nil {
 		for _, user := range list {
-			usersByEmail[strings.ToLower(user.Email)] = user
+			if user.Email != "" {
+				usersByEmail[strings.ToLower(user.Email)] = user
+			}
 		}
 	}
 }
@@ -421,7 +457,9 @@ func saveUsersToDiskLocked() {
 	}
 	data, err := json.MarshalIndent(list, "", "  ")
 	if err == nil {
-		_ = os.WriteFile(usersFilePath(), data, 0600)
+		path := usersFilePath()
+		_ = os.WriteFile(path, data, 0600)
+		_ = os.Chmod(path, 0600)
 	}
 }
 
@@ -429,54 +467,19 @@ func saveUsersToDiskLocked() {
 // Utility functions
 // --------------------------
 
-func normalizeTrack(item map[string]interface{}, recReason string) Track {
-	artwork100 := ""
-	if v, ok := item["artworkUrl100"].(string); ok {
-		artwork100 = v
-	}
-	trackName := ""
-	if v, ok := item["trackName"].(string); ok {
-		trackName = v
-	}
-	artistName := ""
-	if v, ok := item["artistName"].(string); ok {
-		artistName = v
-	}
-
-	obj := Track{
-		TrackID:          int64(item["trackId"].(float64)),
-		ArtistID:         int64(item["artistId"].(float64)),
-		CollectionID:     int64(item["collectionId"].(float64)),
-		TrackName:        strings.TrimSpace(trackName),
-		ArtistName:       strings.TrimSpace(artistName),
-		PreviewURL:       item["previewUrl"].(string),
-		ArtworkURL100:    artwork100,
-		ArtworkURL600:    artwork100,
-		TrackViewURL:     item["trackViewUrl"].(string),
-		CollectionName:   strings.TrimSpace(item["collectionName"].(string)),
-		PrimaryGenreName: item["primaryGenreName"].(string),
-		TrackTimeMillis:  int64(item["trackTimeMillis"].(float64)),
-		ReleaseDate:      item["releaseDate"].(string),
-		TrackPrice:       item["trackPrice"].(float64),
-		Currency:         item["currency"].(string),
-	}
-	if recReason != "" {
-		obj.RecReason = recReason
-	}
-	if obj.ArtworkURL100 != "" {
-		obj.ArtworkURL600 = strings.ReplaceAll(obj.ArtworkURL100, "100x100bb", "600x600bb")
-	}
-	return obj
-}
-
 func fetchTracks(query string, limit int) ([]Track, error) {
-	if strings.TrimSpace(query) == "" {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	cleanQuery := strings.TrimSpace(query)
+	if cleanQuery == "" {
 		return nil, errors.New("missing query")
 	}
-	u := fmt.Sprintf("https://itunes.apple.com/search?term=%s&media=music&entity=song&limit=%d", url.QueryEscape(query), limit)
-	resp, err := http.Get(u)
+
+	u := fmt.Sprintf("https://itunes.apple.com/search?term=%s&media=music&entity=song&limit=%d", url.QueryEscape(cleanQuery), limit)
+	resp, err := httpClient.Get(u)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to reach iTunes API: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -486,91 +489,102 @@ func fetchTracks(query string, limit int) ([]Track, error) {
 
 	var payload iTunesResponse
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
-	return payload.Results, nil
+
+	results := make([]Track, len(payload.Results))
+	for i, t := range payload.Results {
+		t.TrackName = strings.TrimSpace(t.TrackName)
+		t.ArtistName = strings.TrimSpace(t.ArtistName)
+		t.CollectionName = strings.TrimSpace(t.CollectionName)
+		if t.ArtworkURL100 != "" {
+			t.ArtworkURL600 = strings.Replace(t.ArtworkURL100, "100x100bb", "600x600bb", 1)
+		}
+		results[i] = t
+	}
+	return results, nil
 }
 
 func fetchWeeklyHits(limit int) []Track {
-	const rssURL = "https://itunes.apple.com/us/rss/topsongs/limit=12/json"
-	resp, err := http.Get(rssURL)
-	if err != nil {
-		return nil, err
+	if limit <= 0 {
+		limit = 12
 	}
-	defer resp.Body.Close()
+	rssURL := fmt.Sprintf("https://itunes.apple.com/us/rss/topsongs/limit=%d/json", limit)
+	resp, err := httpClient.Get(rssURL)
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			var feed iTunesRSSFeed
+			if err := json.NewDecoder(resp.Body).Decode(&feed); err == nil && len(feed.Feed.Entry) > 0 {
+				hits := make([]Track, 0, limit)
+				for idx, entry := range feed.Feed.Entry {
+					trackName := strings.TrimSpace(entry.Name.Label)
+					artistName := strings.TrimSpace(entry.Artist.Label)
+					if trackName == "" || artistName == "" {
+						continue
+					}
 
-	if resp.StatusCode != http.StatusOK {
-		return []Track{}
-	}
+					var previewURL string
+					var trackViewURL string
+					for _, link := range entry.Link {
+						attrs := link.Attributes
+						if (attrs.Type != "" && strings.Contains(attrs.Type, "audio")) || attrs.Rel == "enclosure" {
+							previewURL = attrs.Href
+						} else if attrs.Rel == "alternate" && trackViewURL == "" {
+							trackViewURL = attrs.Href
+						}
+					}
+					if previewURL == "" {
+						continue
+					}
 
-	var feed iTunesRSSFeed
-	if err := json.NewDecoder(resp.Body).Decode(&feed); err != nil {
-		return []Track{}
-	}
-
-	hits := make([]Track, 0, limit)
-	for idx, entry := range feed.Feed.Entry {
-		if len(entry.Link) == 0 {
-			continue
-		}
-		trackName := strings.TrimSpace(entry.Name.Label)
-		artistName := strings.TrimSpace(entry.Artist.Label)
-		if trackName == "" || artistName == "" {
-			continue
-		}
-
-		var previewURL string
-		var trackViewURL string
-		for _, link := range entry.Link {
-			attrs := link.Attributes
-			if (attrs.Type != "" && strings.Contains(attrs.Type, "audio")) || attrs.Rel == "enclosure" {
-				previewURL = attrs.Href
-			} else if attrs.Rel == "alternate" && trackViewURL == "" {
-				trackViewURL = attrs.Href
+					trackID, _ := strconv.ParseInt(entry.ID.Attributes.ImID, 10, 64)
+					hit := Track{
+						TrackID:          trackID,
+						TrackName:        trackName,
+						ArtistName:       artistName,
+						PreviewURL:       previewURL,
+						TrackViewURL:     trackViewURL,
+						CollectionName:   strings.TrimSpace(entry.Collection.Name.Label),
+						PrimaryGenreName: entry.Category.Attributes.Label,
+						ReleaseDate:      entry.ReleaseDate.Label,
+						TrackTimeMillis:  210000,
+						RecReason:        fmt.Sprintf("Weekly Global Chart #%d", idx+1),
+					}
+					if len(entry.Image) > 0 {
+						hit.ArtworkURL100 = entry.Image[len(entry.Image)-1].Label
+						if hit.ArtworkURL100 != "" {
+							hit.ArtworkURL600 = strings.Replace(hit.ArtworkURL100, "170x170bb", "600x600bb", 1)
+						}
+					}
+					hits = append(hits, hit)
+					if len(hits) >= limit {
+						break
+					}
+				}
+				if len(hits) > 0 {
+					return hits
+				}
 			}
 		}
-
-		if previewURL == "" || trackName == "" {
-			continue
-		}
-
-		hit := Track{
-			TrackID:          int64(entry.ID.Attributes.ImID),
-			ArtistID:         0,
-			CollectionID:     0,
-			TrackName:        trackName,
-			ArtistName:       artistName,
-			PreviewURL:       previewURL,
-			ArtworkURL100:    "",
-			ArtworkURL600:    "",
-			TrackViewURL:     trackViewURL,
-			CollectionName:   strings.TrimSpace(entry.Collection.Name.Label),
-			PrimaryGenreName: entry.Category.Attributes.Label,
-			ReleaseDate:      entry.ReleaseDate.Label,
-			TrackTimeMillis:  210000,
-			RecReason:        fmt.Sprintf("Weekly Global Chart #%d", idx+1),
-		}
-		if len(entry.Image) > 0 {
-			hit.ArtworkURL100 = entry.Image[len(entry.Image)-1].Label
-			if hit.ArtworkURL100 != "" {
-				hit.ArtworkURL600 = strings.ReplaceAll(hit.ArtworkURL100, "170x170bb", "600x600bb")
-			}
-		}
-		hits = append(hits, hit)
-		if len(hits) >= limit {
-			break
-		}
 	}
-	return hits
+
+	fallback, err := fetchTracks("top hits 2025", limit)
+	if err == nil {
+		for i := range fallback {
+			fallback[i].RecReason = fmt.Sprintf("Weekly Hit #%d", i+1)
+		}
+		return fallback
+	}
+	return []Track{}
 }
 
 func isYouTubeEmbeddable(videoID string) bool {
 	if strings.TrimSpace(videoID) == "" {
 		return false
 	}
-
 	urlStr := fmt.Sprintf("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=%s&format=json", url.QueryEscape(videoID))
-	resp, err := http.Get(urlStr)
+	resp, err := httpClient.Get(urlStr)
 	if err != nil {
 		return false
 	}
@@ -580,13 +594,24 @@ func isYouTubeEmbeddable(videoID string) bool {
 
 func lookupYouTubeVideoID(trackName, artistName string) string {
 	cacheKey := strings.ToLower(strings.TrimSpace(trackName) + "::" + strings.TrimSpace(artistName))
-	if id, ok := ytCache[cacheKey]; ok {
+	ytCacheMu.RLock()
+	if id, ok := ytCache[cacheKey]; ok && id != "" {
+		ytCacheMu.RUnlock()
 		return id
 	}
+	ytCacheMu.RUnlock()
 
 	query := fmt.Sprintf("%s %s official audio", strings.TrimSpace(trackName), strings.TrimSpace(artistName))
 	searchURL := fmt.Sprintf("https://www.youtube.com/results?search_query=%s", url.QueryEscape(query))
-	resp, err := http.Get(searchURL)
+
+	req, err := http.NewRequest(http.MethodGet, searchURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return ""
 	}
@@ -595,56 +620,75 @@ func lookupYouTubeVideoID(trackName, artistName string) string {
 		return ""
 	}
 
-	html, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if err != nil {
 		return ""
 	}
 
-	matches := ytVideoRegex.FindAllStringSubmatch(string(html), -1)
-	ids := make([]string, 0, len(matches))
-	for _, match := range matches {
-		ids = append(ids, match[1])
-	}
+	matches := ytVideoRegex.FindAllStringSubmatch(string(body), 12)
 	seen := make(map[string]bool)
-	for _, id := range ids {
-		if !seen[id] {
-			seen[id] = true
+	candidates := make([]string, 0, 5)
+	for _, match := range matches {
+		if len(match) > 1 && !seen[match[1]] {
+			seen[match[1]] = true
+			candidates = append(candidates, match[1])
+			if len(candidates) >= 5 {
+				break
+			}
 		}
 	}
-	candidates := make([]string, 0, len(seen))
-	for id := range seen {
-		candidates = append(candidates, id)
+	if len(candidates) == 0 {
+		return ""
 	}
 
-	for _, id := range candidates {
-		if isYouTubeEmbeddable(id) {
-			ytCache[cacheKey] = id
-			return id
+	valid := make([]bool, len(candidates))
+	var wg sync.WaitGroup
+	for i, id := range candidates {
+		wg.Add(1)
+		go func(idx int, vid string) {
+			defer wg.Done()
+			valid[idx] = isYouTubeEmbeddable(vid)
+		}(i, id)
+	}
+	wg.Wait()
+
+	chosen := candidates[0]
+	for i, ok := range valid {
+		if ok {
+			chosen = candidates[i]
+			break
 		}
 	}
-	if len(candidates) > 0 {
-		ytCache[cacheKey] = candidates[0]
-		return candidates[0]
-	}
-	return ""
+
+	ytCacheMu.Lock()
+	ytCache[cacheKey] = chosen
+	ytCacheMu.Unlock()
+	return chosen
 }
 
 func resolveDirectFullSongURL(trackName, artistName string) string {
 	cacheKey := strings.ToLower(strings.TrimSpace(trackName) + "::" + strings.TrimSpace(artistName))
-	if value, ok := streamCache[cacheKey]; ok {
+	streamCacheMu.RLock()
+	if value, ok := streamCache[cacheKey]; ok && value != "" {
+		streamCacheMu.RUnlock()
 		return value
 	}
+	streamCacheMu.RUnlock()
 
 	query := strings.TrimSpace(trackName + " " + artistName)
 	if query == "" {
 		return ""
 	}
 
-	client := &http.Client{
-		Timeout: 1200 * time.Millisecond,
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
 
-	resp, err := client.Get(fmt.Sprintf("https://api.audius.co/v1/tracks/search?query=%s&app_name=soniccrate", url.QueryEscape(query)))
+	audiusURL := fmt.Sprintf("https://api.audius.co/v1/tracks/search?query=%s&app_name=soniccrate", url.QueryEscape(query))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, audiusURL, nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return ""
 	}
@@ -658,13 +702,14 @@ func resolveDirectFullSongURL(trackName, artistName string) string {
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return ""
 	}
-	if len(payload.Data) == 0 {
+	if len(payload.Data) == 0 || payload.Data[0].ID == "" {
 		return ""
 	}
 
-	first := payload.Data[0]
-	streamURL := fmt.Sprintf("https://api.audius.co/v1/tracks/%s/stream?app_name=soniccrate", url.QueryEscape(first.ID))
+	streamURL := fmt.Sprintf("https://api.audius.co/v1/tracks/%s/stream?app_name=soniccrate", url.PathEscape(payload.Data[0].ID))
+	streamCacheMu.Lock()
 	streamCache[cacheKey] = streamURL
+	streamCacheMu.Unlock()
 	return streamURL
 }
 
@@ -782,6 +827,11 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	verifyLink := ""
+	if !record.EmailVerified && record.VerificationToken != "" {
+		verifyLink = fmt.Sprintf("/?verifyToken=%s&email=%s", url.QueryEscape(record.VerificationToken), url.QueryEscape(email))
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(AuthResponse{
 		Token: token,
@@ -791,6 +841,7 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 			Email:         record.Email,
 			EmailVerified: record.EmailVerified,
 		},
+		VerificationLink: verifyLink,
 	})
 }
 
@@ -897,11 +948,11 @@ func verifyEmailHandler(w http.ResponseWriter, r *http.Request) {
 	defer authMu.Unlock()
 
 	record, exists := usersByEmail[email]
-	if !exists {
+	if !exists || record.VerificationToken == "" {
 		http.Error(w, "invalid or expired verification link", http.StatusBadRequest)
 		return
 	}
-	if verifyTok != "" && record.VerificationToken != "" && verifyTok != record.VerificationToken {
+	if subtle.ConstantTimeCompare([]byte(verifyTok), []byte(record.VerificationToken)) != 1 {
 		http.Error(w, "invalid or expired verification link", http.StatusBadRequest)
 		return
 	}
@@ -939,13 +990,7 @@ func logoutHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	token = strings.TrimSpace(token)
-	if token != "" {
-		delete(sessions, token)
-	}
-	res.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 
@@ -968,10 +1013,71 @@ func meHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"uid":            user.UID,
-		"name":           user.Name,
-		"email":          user.Email,
-		"emailVerified":  user.EmailVerified,
+		"uid":           user.UID,
+		"name":          user.Name,
+		"email":         user.Email,
+		"emailVerified": user.EmailVerified,
+	})
+}
+
+func firebaseConfigHandler(w http.ResponseWriter, r *http.Request) {
+	setCORSHeaders(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+
+	apiKey := strings.TrimSpace(os.Getenv("FIREBASE_API_KEY"))
+	projectID := strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID"))
+	if apiKey != "" && projectID != "" && !strings.Contains(apiKey, "your_firebase_api_key") {
+		authDomain := strings.TrimSpace(os.Getenv("FIREBASE_AUTH_DOMAIN"))
+		if authDomain == "" {
+			authDomain = projectID + ".firebaseapp.com"
+		}
+		storageBucket := strings.TrimSpace(os.Getenv("FIREBASE_STORAGE_BUCKET"))
+		if storageBucket == "" {
+			storageBucket = projectID + ".firebasestorage.app"
+		}
+		dbID := strings.TrimSpace(os.Getenv("FIREBASE_FIRESTORE_DATABASE_ID"))
+		if dbID == "" {
+			dbID = "(default)"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"configured":          true,
+			"apiKey":              apiKey,
+			"authDomain":          authDomain,
+			"projectId":           projectID,
+			"storageBucket":       storageBucket,
+			"messagingSenderId":   strings.TrimSpace(os.Getenv("FIREBASE_MESSAGING_SENDER_ID")),
+			"appId":               strings.TrimSpace(os.Getenv("FIREBASE_APP_ID")),
+			"firestoreDatabaseId": dbID,
+		})
+		return
+	}
+
+	candidates := []string{
+		"firebase-applet-config.json",
+		filepath.Join("..", "firebase-applet-config.json"),
+		filepath.Join("..", "..", "firebase-applet-config.json"),
+	}
+	for _, p := range candidates {
+		raw, err := os.ReadFile(p)
+		if err == nil {
+			var parsed map[string]interface{}
+			if json.Unmarshal(raw, &parsed) == nil {
+				if key, ok := parsed["apiKey"].(string); ok && key != "" && !strings.Contains(key, "your_firebase_api_key") {
+					parsed["configured"] = true
+					_ = json.NewEncoder(w).Encode(parsed)
+					return
+				}
+			}
+		}
+	}
+
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"configured": false,
 	})
 }
 
@@ -994,11 +1100,14 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetURL := previewURL
+	targetURL := ""
 	if track != "" {
 		if user, ok := authenticateRequest(r); ok && user.Email != "" {
 			targetURL = resolveDirectFullSongURL(track, artist)
 		}
+	}
+	if targetURL == "" {
+		targetURL = previewURL
 	}
 	if targetURL == "" {
 		http.Error(w, "no audio stream available", http.StatusNotFound)
@@ -1011,32 +1120,50 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
-				Timeout: 5 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			ForceAttemptHTTP2: true,
-		},
+	req, err := http.NewRequest(http.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		http.Error(w, "invalid upstream audio request", http.StatusInternalServerError)
+		return
 	}
-	resp, err := client.Get(parsedURL.String())
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+
+	resp, err := streamClient.Do(req)
+	if (err != nil || resp == nil || resp.StatusCode >= 400) && previewURL != "" && targetURL != previewURL {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if fallbackURL, ferr := validateUpstreamURL(previewURL); ferr == nil {
+			fallbackReq, _ := http.NewRequest(http.MethodGet, fallbackURL.String(), nil)
+			fallbackReq.Header.Set("User-Agent", "Mozilla/5.0")
+			if rng := r.Header.Get("Range"); rng != "" {
+				fallbackReq.Header.Set("Range", rng)
+			}
+			resp, err = streamClient.Do(fallbackReq)
+		}
+	}
 	if err != nil || resp == nil {
 		http.Error(w, "failed to fetch upstream audio", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 
-	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	} else {
+		w.Header().Set("Content-Type", "audio/mpeg")
+	}
 	if contentLength := resp.Header.Get("Content-Length"); contentLength != "" {
 		w.Header().Set("Content-Length", contentLength)
 	}
-	if resp.Header.Get("Accept-Ranges") != "" {
-		w.Header().Set("Accept-Ranges", resp.Header.Get("Accept-Ranges"))
+	if contentRange := resp.Header.Get("Content-Range"); contentRange != "" {
+		w.Header().Set("Content-Range", contentRange)
 	}
+	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 }
 
@@ -1128,40 +1255,35 @@ func artistHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u := fmt.Sprintf("https://itunes.apple.com/search?term=%s&media=music&entity=song&limit=10", url.QueryEscape(artistName))
-	resp, err := http.Get(u)
-	if err != nil {
-		http.Error(w, "failed to fetch artist profile", http.StatusInternalServerError)
-		return
-	}
-	defer resp.Body.Close()
+	var (
+		topTracks []Track
+		albums    []Album
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
 
-	var songsPayload iTunesResponse
-	if err := json.NewDecoder(resp.Body).Decode(&songsPayload); err != nil {
-		http.Error(w, "failed to parse artist profile", http.StatusBadGateway)
-		return
-	}
+	go func() {
+		defer wg.Done()
+		if tracks, err := fetchTracks(artistName, 10); err == nil {
+			topTracks = tracks
+		}
+	}()
 
-	var topTracks []Track
-	if len(songsPayload.Results) > 0 {
-		topTracks = songsPayload.Results
-	}
-
-	var albums []Album
-	albumURL := fmt.Sprintf("https://itunes.apple.com/search?term=%s&media=music&entity=album&limit=8", url.QueryEscape(artistName))
-	albumResp, err := http.Get(albumURL)
-	if err != nil {
-		// keep partial results
-		albums = nil
-	} else {
+	go func() {
+		defer wg.Done()
+		albumURL := fmt.Sprintf("https://itunes.apple.com/search?term=%s&media=music&entity=album&limit=8", url.QueryEscape(artistName))
+		albumResp, err := httpClient.Get(albumURL)
+		if err != nil {
+			return
+		}
 		defer albumResp.Body.Close()
 		var albumsPayload iTunesAlbumResponse
-		if err := json.NewDecoder(albumResp.Body).Decode(&albumsPayload); err != nil {
-			albums = nil
-		} else {
+		if err := json.NewDecoder(albumResp.Body).Decode(&albumsPayload); err == nil {
 			albums = albumsPayload.Results
 		}
-	}
+	}()
+
+	wg.Wait()
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(ArtistProfileResponse{
@@ -1194,97 +1316,99 @@ func recommendationsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	seeds := []struct {
+	type seedQuery struct {
 		term   string
 		reason string
-	}{}
+	}
+
+	var seeds []seedQuery
+	var basis []string
 
 	if rawArtists != "" {
 		for _, artist := range strings.Split(rawArtists, ",") {
 			name := strings.TrimSpace(artist)
-			if name == "" {
-				continue
+			if name != "" && len(seeds) < 3 {
+				seeds = append(seeds, seedQuery{term: name, reason: "Based on your activity with " + name})
+				basis = append(basis, name)
 			}
-			seeds = append(seeds, struct {
-				term   string
-				reason string
-			}{term: name, reason: "Based on your activity with " + name})
 		}
 	}
 
 	if rawGenres != "" {
 		for _, genre := range strings.Split(rawGenres, ",") {
 			name := strings.TrimSpace(genre)
-			if name == "" {
-				continue
-			}
-			if len(seeds) < 4 {
-				seeds = append(seeds, struct {
-					term   string
-					reason string
-				}{term: fmt.Sprintf("%s hits", name), reason: "Matched to your " + name + " listening sessions"})
+			if name != "" && len(seeds) < 4 {
+				seeds = append(seeds, seedQuery{term: fmt.Sprintf("%s hits", name), reason: "Matched to your " + name + " listening sessions"})
+				basis = append(basis, name)
 			}
 		}
 	}
 
 	if len(seeds) == 0 {
-		seeds = append(seeds, struct {
-			term   string
-			reason string
-		}{term: "Daft Punk", reason: "Studio Discovery · Electronic Essentials"})
-		seeds = append(seeds, struct {
-			term   string
-			reason string
-		}{term: "The Weeknd", reason: "Studio Discovery · Synthwave & Pop"})
-		seeds = append(seeds, struct {
-			term   string
-			reason string
-		}{term: "Tame Impala", reason: "Studio Discovery · Modern Psychedelia"})
-	}
-
-	var forYouPools [][]Track
-	for _, seed := range seeds {
-		tracks, err := fetchTracks(seed.term, 8)
-		if err != nil {
-			continue
+		seeds = []seedQuery{
+			{term: "Daft Punk", reason: "Studio Discovery · Electronic Essentials"},
+			{term: "The Weeknd", reason: "Studio Discovery · Synthwave & Pop"},
+			{term: "Tame Impala", reason: "Studio Discovery · Modern Psychedelia"},
 		}
-		forYouPools = append(forYouPools, tracks)
+		basis = []string{"Electronic Essentials", "Synthwave & Pop", "Modern Psychedelia"}
 	}
 
-	weeklyHits := fetchWeeklyHits(12)
+	var (
+		wg         sync.WaitGroup
+		mu         sync.Mutex
+		forYouPool = make([][]Track, len(seeds))
+		weeklyHits []Track
+	)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		weeklyHits = fetchWeeklyHits(12)
+	}()
+
+	for i, s := range seeds {
+		wg.Add(1)
+		go func(idx int, sq seedQuery) {
+			defer wg.Done()
+			tracks, err := fetchTracks(sq.term, 8)
+			if err != nil {
+				return
+			}
+			for j := range tracks {
+				tracks[j].RecReason = sq.reason
+			}
+			mu.Lock()
+			forYouPool[idx] = tracks
+			mu.Unlock()
+		}(i, s)
+	}
+
+	wg.Wait()
+
 	seen := make(map[int64]bool)
 	forYou := make([]Track, 0, 12)
 	for round := 0; round < 8 && len(forYou) < 12; round++ {
-		for _, pool := range forYouPools {
-			if round >= len(pool) {
-				continue
+		for sIdx := range forYouPool {
+			if round < len(forYouPool[sIdx]) {
+				track := forYouPool[sIdx][round]
+				idStr := strconv.FormatInt(track.TrackID, 10)
+				if _, excluded := excludeSet[idStr]; track.TrackID != 0 && !seen[track.TrackID] && !excluded && track.PreviewURL != "" {
+					seen[track.TrackID] = true
+					forYou = append(forYou, track)
+					if len(forYou) >= 12 {
+						break
+					}
+				}
 			}
-			track := pool[round]
-			if track.TrackID == 0 {
-				continue
-			}
-			if seen[track.TrackID] {
-				continue
-			}
-			if _, ok := excludeSet[fmt.Sprintf("%d", track.TrackID)]; ok {
-				continue
-			}
-			if track.PreviewURL == "" {
-				continue
-			}
-			seen[track.TrackID] = true
-			forYou = append(forYou, track)
 		}
 	}
 
-	basis := make([]string, 0, len(seeds))
-	for _, seed := range seeds {
-		basis = append(basis, seed.term)
-	}
+	_, isoWeek := time.Now().ISOWeek()
+	weekLabel := fmt.Sprintf("Week %d · %s", isoWeek, time.Now().Format("Jan 2, 2006"))
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(RecommendationsResponse{
-		WeekLabel:     fmt.Sprintf("Week %d", time.Now().Weekday()),
+		WeekLabel:     weekLabel,
 		ActivityBasis: basis,
 		ForYou:        forYou,
 		WeeklyHits:    weeklyHits,
@@ -1310,37 +1434,43 @@ func lyricsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	searchURL := fmt.Sprintf("https://lrclib.net/api/search?track_name=%s&artist_name=%s", url.QueryEscape(track), url.QueryEscape(artist))
-	resp, err := http.Get(searchURL)
+	req, err := http.NewRequest(http.MethodGet, searchURL, nil)
 	if err != nil {
-		http.Error(w, "failed to fetch lyrics", http.StatusBadGateway)
+		http.Error(w, "failed to create request", http.StatusInternalServerError)
+		return
+	}
+	req.Header.Set("User-Agent", "SonicCrate/1.0")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(LyricsResponse{TrackName: track, ArtistName: artist, Found: false})
 		return
 	}
 	defer resp.Body.Close()
 
 	var items []LrcLibItem
-	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
-		http.Error(w, "failed to parse lyrics response", http.StatusBadGateway)
-		return
-	}
-
-	match := LrcLibItem{}
-	if len(items) > 0 {
-		// use the first available result
+	if err := json.NewDecoder(resp.Body).Decode(&items); err == nil && len(items) > 0 {
 		for _, item := range items {
 			if item.PlainLyrics != "" || item.SyncedLyrics != "" {
-				match = item
-				break
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(LyricsResponse{
+					TrackName:    item.TrackName,
+					ArtistName:   item.ArtistName,
+					PlainLyrics:  item.PlainLyrics,
+					SyncedLyrics: item.SyncedLyrics,
+					Found:        true,
+				})
+				return
 			}
 		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(LyricsResponse{
-		TrackName:    match.TrackName,
-		ArtistName:   match.ArtistName,
-		PlainLyrics:  match.PlainLyrics,
-		SyncedLyrics: match.SyncedLyrics,
-		Found:        match.TrackName != "" || match.PlainLyrics != "" || match.SyncedLyrics != "",
+		TrackName:  track,
+		ArtistName: artist,
+		Found:      false,
 	})
 }
 
@@ -1349,45 +1479,30 @@ func lyricsHandler(w http.ResponseWriter, r *http.Request) {
 // --------------------------
 
 func resolveClientDir() string {
-	if _, currentFile, _, ok := runtime.Caller(0); ok {
-		return filepath.Join(filepath.Dir(currentFile), "..", "client")
+	candidates := []string{
+		filepath.Join("..", "client"),
+		"client",
+		filepath.Join("Song", "client"),
 	}
-	return filepath.Join(".", "Song", "client")
-}
-
-func main() {
-	loadUsersFromDisk()
-
-	router := http.NewServeMux()
-
-	router.HandleFunc("/auth/register", authRateLimit(registerHandler))
-	router.HandleFunc("/auth/login", authRateLimit(loginHandler))
-	router.HandleFunc("/auth/firebase-sync", authRateLimit(firebaseSyncHandler))
-	router.HandleFunc("/auth/verify", verifyEmailHandler)
-	router.HandleFunc("/auth/logout", logoutHandler)
-	router.HandleFunc("/auth/me", meHandler)
-
-	router.HandleFunc("/stream", streamRateLimit(streamHandler))
-	router.HandleFunc("/fulltrack", fullTrackHandler)
-	router.HandleFunc("/recommendations", recommendationsHandler)
-	router.HandleFunc("/search", searchHandler)
-	router.HandleFunc("/artist", artistHandler)
-	router.HandleFunc("/lyrics", lyricsHandler)
-
-	router.HandleFunc("/api/firebase-config", func(w http.ResponseWriter, r *http.Request) {
-		setCORSHeaders(w)
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"configured": false,
-		})
-	})
-
-	clientDir := resolveClientDir()
-	router.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(clientDir)))
-	router.Handle("/", http.FileServer(http.Dir(clientDir)))
-
-	log.Println("Server starting on :8080")
-	log.Fatal(http.ListenAndServe(":8080", envPort("PORT", "8080")))
+	if _, currentFile, _, ok := runtime.Caller(0); ok {
+		candidates = append(candidates, filepath.Join(filepath.Dir(currentFile), "..", "client"))
+	}
+	if exePath, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exePath)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "client"),
+			filepath.Join(exeDir, "..", "client"),
+		)
+	}
+	for _, dir := range candidates {
+		if info, err := os.Stat(filepath.Join(dir, "index.html")); err == nil && !info.IsDir() {
+			if absDir, err := filepath.Abs(dir); err == nil {
+				return absDir
+			}
+			return dir
+		}
+	}
+	return filepath.Join("..", "client")
 }
 
 func envPort(key string, fallback string) string {
@@ -1395,4 +1510,59 @@ func envPort(key string, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func main() {
+	cliQuery := flag.String("q", "", "Search query to run directly in CLI mode (optional)")
+	portFlag := flag.String("port", "", "Port to run the HTTP server on (default 8080)")
+	flag.Parse()
+
+	if strings.TrimSpace(*cliQuery) != "" {
+		tracks, err := fetchTracks(*cliQuery, 12)
+		if err != nil {
+			log.Fatalf("Search failed: %v", err)
+		}
+		if len(tracks) == 0 {
+			fmt.Println("No songs found for that search.")
+			return
+		}
+		for i, t := range tracks {
+			fmt.Printf("%2d. %s — %s (%s)\n", i+1, t.TrackName, t.ArtistName, t.CollectionName)
+			if t.PreviewURL != "" {
+				fmt.Printf("    Preview: %s\n", t.PreviewURL)
+			}
+		}
+		return
+	}
+
+	loadUsersFromDisk()
+
+	port := *portFlag
+	if port == "" {
+		port = envPort("PORT", "8080")
+	}
+
+	router := http.NewServeMux()
+	router.HandleFunc("/auth/register", authRateLimit(registerHandler))
+	router.HandleFunc("/auth/login", authRateLimit(loginHandler))
+	router.HandleFunc("/auth/firebase-sync", authRateLimit(firebaseSyncHandler))
+	router.HandleFunc("/auth/verify", authRateLimit(verifyEmailHandler))
+	router.HandleFunc("/auth/logout", logoutHandler)
+	router.HandleFunc("/auth/me", meHandler)
+	router.HandleFunc("/api/firebase-config", firebaseConfigHandler)
+	router.HandleFunc("/firebase-applet-config.json", firebaseConfigHandler)
+	router.HandleFunc("/stream", streamRateLimit(streamHandler))
+	router.HandleFunc("/fulltrack", fullTrackHandler)
+	router.HandleFunc("/recommendations", recommendationsHandler)
+	router.HandleFunc("/search", searchHandler)
+	router.HandleFunc("/artist", artistHandler)
+	router.HandleFunc("/lyrics", lyricsHandler)
+
+	clientDir := resolveClientDir()
+	router.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(clientDir))))
+	router.Handle("/", http.FileServer(http.Dir(clientDir)))
+
+	log.Printf("Serving client from: %s", clientDir)
+	log.Printf("Server running at http://localhost:%s", port)
+	log.Fatal(http.ListenAndServe(":"+port, router))
 }

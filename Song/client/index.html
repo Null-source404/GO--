@@ -3,81 +3,235 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>iTunes Music Search</title>
-  <meta name="description" content="Search songs from iTunes, get weekly recommendations based on your listening activity and global hits, preview 30-second clips as a guest, or register to unlock full-length songs and synced lyrics.">
-  <meta property="og:title" content="iTunes Music Search">
-  <meta property="og:description" content="Search songs from iTunes, get weekly recommendations based on your listening activity and global hits, preview 30-second clips as a guest, or register to unlock full-length songs and synced lyrics.">
+  <title>SonicCrate — Analog Music Discovery, Turntable &amp; Synced Lyrics</title>
+  <meta name="description" content="Audition 3 curated mood sleeves in the Sampling Booth, claim a pass to unlock the full catalog, spin vinyl previews or full songs on a dual-mode turntable deck, and read synced lyrics.">
+  <meta property="og:title" content="SonicCrate — Analog Music Discovery, Turntable &amp; Synced Lyrics">
+  <meta property="og:description" content="Audition 3 curated mood sleeves in the Sampling Booth, claim a pass to unlock the full catalog, spin vinyl previews or full songs on a dual-mode turntable deck, and read synced lyrics.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Syne:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="index.css">
 </head>
 <body>
+  <!-- Single-Row Record Shop Counter Bar (3-Zone Contract) -->
   <header class="top-bar">
-    <a href="#discover" class="brand-mark" onclick="switchTab('discover'); return false;">SonicCrate</a>
+    <a href="#discover" class="brand-mark" onclick="handleBrandClick(event)">SonicCrate</a>
+
     <nav class="top-nav" aria-label="Primary navigation">
-      <a href="#discover" id="nav-discover" class="nav-link active" onclick="switchTab('discover'); return false;">Discover</a>
-      <a href="#weekly" id="nav-weekly" class="nav-link" onclick="switchTab('weekly'); return false;">Weekly Picks</a>
-      <a href="#lyrics" id="nav-lyrics" class="nav-link" onclick="switchTab('lyrics'); return false;">Lyrics Studio</a>
-      <a href="#quiz" id="nav-quiz" class="nav-link" onclick="switchTab('quiz'); return false;">Blind Quiz</a>
-      <a href="#crate" id="nav-crate" class="nav-link" onclick="switchTab('crate'); return false;">Saved Crate (<span id="crateNavCount" class="mono-num">0</span>)</a>
+      <a href="#discover" id="nav-discover" class="nav-link active" onclick="handleNavClick('discover', event)">Discover</a>
+      <a href="#weekly" id="nav-weekly" class="nav-link" onclick="handleNavClick('weekly', event)">Weekly Picks</a>
+      <a href="#lyrics" id="nav-lyrics" class="nav-link" onclick="handleNavClick('lyrics', event)">Lyrics Studio</a>
+      <a href="#quiz" id="nav-quiz" class="nav-link" onclick="handleNavClick('quiz', event)">Blind Quiz</a>
+      <a href="#crate" id="nav-crate" class="nav-link" onclick="handleNavClick('crate', event)">Saved Crate (<span id="crateNavCount" class="mono-num">0</span>)</a>
     </nav>
+
     <div class="top-actions">
-      <button type="button" class="btn-secondary" onclick="exportCrateM3U()">Export M3U</button>
-      <button type="button" id="authHeaderBtn" class="btn-primary btn-auth" onclick="handleAuthHeaderClick()">Sign In / Register</button>
+      <div class="account-menu-wrap">
+        <button type="button" id="authHeaderBtn" class="btn-primary btn-auth" aria-expanded="false" aria-controls="accountPopover" onclick="handleAuthHeaderClick()">Claim Booth Pass</button>
+
+        <!-- Quiet Member & Utilities Popover (Opens only when member badge is clicked) -->
+        <div id="accountPopover" class="account-popover hidden" role="dialog" aria-label="Member account and crate utilities">
+          <div class="popover-head">
+            <div class="popover-identity">
+              <strong id="popoverMemberName">Member</strong>
+              <span id="popoverMemberEmail" class="popover-email">member@soniccrate.app</span>
+            </div>
+            <span id="popoverVerifyStatus" class="popover-status mono-num">Active</span>
+          </div>
+
+          <div id="popoverVerifySection" class="popover-verify hidden">
+            <p id="popoverVerifyCopy" class="popover-note">Confirm your email link to complete verification.</p>
+            <div class="popover-verify-actions">
+              <a id="directVerifyLinkBtn" href="#verify" class="btn-primary btn-sm" onclick="acknowledgeVerificationLink(event)">Verify Now</a>
+              <button type="button" id="resendVerifyEmailBtn" class="btn-secondary btn-sm" onclick="resendFirebaseVerificationEmail()">Resend</button>
+              <button type="button" id="refreshVerifyStatusBtn" class="btn-ghost btn-sm" onclick="refreshEmailVerificationStatus()">Refresh</button>
+            </div>
+          </div>
+
+          <div class="popover-actions">
+            <button type="button" class="popover-action-btn" onclick="exportCrateM3U(); closeAccountPopover();">Export Crate (.m3u)</button>
+            <button type="button" class="popover-action-btn" onclick="exportCrateCardPNG(); closeAccountPopover();">Press Crate Card (PNG)</button>
+            <button type="button" id="popoverNomoBtn" class="popover-action-btn" onclick="toggleNomoMotion()">Motion (nomo): Normal</button>
+            <button type="button" class="popover-action-btn danger" onclick="signOutMember()">Sign Out</button>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
-  <main class="workspace">
-    <section class="main-column">
-      <!-- Account Created & Email Verification Acknowledgment Banner -->
-      <div id="verificationNoticeBanner" class="verification-banner hidden" role="status" aria-live="polite">
-        <div class="verification-banner-main">
-          <span class="verification-badge" id="verificationBadgeLabel">Email Verification Sent</span>
-          <span id="verificationBannerText">Account created! Click the acknowledgment link sent to your email (or use the direct verification link below) to confirm your account.</span>
+  <!-- GUEST MODE: 3-Record Sampling Booth + Calm 2-Column Signup Stage -->
+  <main id="guestBoothSection" class="guest-booth-shell">
+    <div class="guest-booth-grid">
+      <!-- Left Column: 3 Curated Mood Sleeves + Live Needle-Lift Turntable -->
+      <section class="sampling-booth-stage" aria-label="3-Record Sampling Booth">
+        <div class="booth-hero-row">
+          <div class="booth-hero-copy">
+            <span class="booth-kicker mono-num">GUEST SAMPLING BOOTH · 3 CURATED CUTS</span>
+            <h1>Test Three Cuts Before You Claim Your Pass</h1>
+            <p class="booth-lead">Spin a 15-second vinyl hook from any mood sleeve below. When the needle lifts, claim your Booth Pass to unlock the full 20-track catalog, synced lyrics, and full-length playback.</p>
+          </div>
+          <button type="button" id="guestNomoToggleBtn" class="nomo-toggle-btn" onclick="toggleNomoMotion()" aria-pressed="false" title="Toggle reduced motion (nomo)">nomo: Off</button>
         </div>
-        <div class="verification-banner-actions">
-          <a id="directVerifyLinkBtn" href="#verify" class="btn-primary btn-sm" onclick="acknowledgeVerificationLink(event)">Acknowledge &amp; Verify Account Link ✓</a>
-          <button type="button" id="resendVerifyEmailBtn" class="btn-secondary btn-sm" onclick="resendFirebaseVerificationEmail()">Resend Email Link</button>
-          <button type="button" id="refreshVerifyStatusBtn" class="btn-ghost btn-sm" onclick="refreshEmailVerificationStatus()">I Clicked Email Link ↻</button>
-          <button type="button" class="btn-ghost btn-sm" onclick="dismissVerificationBanner()" title="Dismiss notice">✕</button>
-        </div>
-      </div>
 
-      <!-- Member Welcome Back & Personalized Studio Greeting (Visible when signed in) -->
-      <div id="memberWelcomeBanner" class="welcome-banner hidden" role="region" aria-label="Personalized member welcome">
-        <div class="welcome-identity">
-          <div id="welcomeAvatarInitials" class="welcome-avatar" aria-hidden="true">SC</div>
-          <div class="welcome-copy">
-            <div class="welcome-title-line">
-              <h2 id="welcomeHeadline">Welcome back!</h2>
-              <span id="welcomeVerifyPill" class="welcome-status-text">Full-Song Member</span>
+        <!-- Live Mini Booth Platter & Tonearm (Tied to actual 15s hook state) -->
+        <div class="booth-deck-strip" id="boothDeckStrip">
+          <div class="booth-turntable-unit" id="boothTurntableUnit">
+            <div class="booth-platter" id="boothPlatter">
+              <div class="booth-platter-grooves" aria-hidden="true"></div>
+              <div class="booth-center-art" id="boothCenterArt">
+                <span class="mono-num">15s</span>
+              </div>
+              <div class="booth-spindle" aria-hidden="true"></div>
             </div>
-            <p id="welcomeSubtext" class="welcome-sub">Your personal music studio is ready with full-length streaming and weekly activity picks.</p>
+            <div class="booth-tonearm" id="boothTonearm" aria-hidden="true">
+              <div class="booth-arm-pivot"></div>
+              <div class="booth-arm-rod"></div>
+              <div class="booth-arm-head"></div>
+            </div>
+          </div>
+
+          <div class="booth-deck-readout">
+            <div class="booth-deck-status-row">
+              <span class="booth-status-label mono-num" id="boothStatusLabel">Booth Idle · Select a Sleeve</span>
+              <span class="booth-timer mono-num" id="boothHookTimer">0:00 / 0:15</span>
+            </div>
+            <strong id="boothNowSpinning" class="booth-now-title">Ready for a 15-second test spin</strong>
+            <div id="boothNowMeta" class="booth-now-meta">Pin up to 3 favorites into your Pocket Crate to keep them when you join.</div>
+            <div class="booth-progress-track" aria-hidden="true">
+              <div class="booth-progress-fill" id="boothHookProgress"></div>
+            </div>
           </div>
         </div>
-        <div class="welcome-actions">
-          <button type="button" id="welcomeResumeBtn" class="btn-primary btn-sm hidden" onclick="playRecentTrack(0)">▶ Resume Last Track</button>
-          <button type="button" class="btn-secondary btn-sm" onclick="switchTab('weekly')">Your Weekly Picks →</button>
-          <button type="button" class="btn-ghost btn-sm" onclick="switchTab('crate')">Saved Crate</button>
-        </div>
-      </div>
 
-      <!-- Compact Studio Command Bar (eliminates vertical header bloat) -->
+        <!-- 3 Curated Mood Sleeves -->
+        <div id="boothMoodSleeves" class="booth-sleeves-grid">
+          <div class="sampler-loading">Warming up three booth cuts...</div>
+        </div>
+
+        <!-- Temporary Pocket Crate (Max 3, carries into Saved Crate on Join/Sign In) -->
+        <div id="pocketCrateBox" class="pocket-crate-box">
+          <div class="pocket-crate-head">
+            <div>
+              <h2>Pocket Crate <span class="mono-num" id="pocketCrateCount">(0 / 3)</span></h2>
+              <p class="pocket-crate-sub">Bookmark up to 3 sampled records — they automatically load into your Saved Crate when you claim a pass.</p>
+            </div>
+            <button type="button" id="clearPocketCrateBtn" class="btn-ghost btn-sm hidden" onclick="clearPocketCrate()">Clear</button>
+          </div>
+          <div id="pocketCrateList" class="pocket-crate-list">
+            <div class="pocket-empty">No cuts pinned yet. Tap "+ Pocket Crate" on any mood sleeve above.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Uncrowded Account Card + Expressive Booth Scout Mascot -->
+      <aside id="guestAuthColumn" class="guest-auth-col" aria-label="Claim Booth Pass or Sign In">
+        <div class="auth-stage-card" id="authStageCard">
+          <div class="scout-header-row">
+            <!-- Expressive Booth Scout with Headphones (Tracks pointer, covers eyes on password focus) -->
+            <div class="booth-scout" id="boothScout" data-state="idle" aria-hidden="true">
+              <svg viewBox="0 0 120 100" width="112" height="94" class="booth-scout-svg">
+                <!-- Headphone Band -->
+                <path d="M24 52 C24 22, 96 22, 96 52" fill="none" stroke="#D96B27" stroke-width="6" stroke-linecap="round"/>
+                <!-- Left & Right Ear Cups -->
+                <rect x="13" y="42" width="14" height="28" rx="6" fill="#292521" stroke="#F29A5E" stroke-width="2"/>
+                <rect x="93" y="42" width="14" height="28" rx="6" fill="#292521" stroke="#F29A5E" stroke-width="2"/>
+                <!-- Head -->
+                <circle cx="60" cy="54" r="30" fill="#2B2520" stroke="rgba(255,245,230,0.22)" stroke-width="2"/>
+                <!-- Brow / Hairline Accent -->
+                <path d="M35 42 Q60 28 85 42" fill="none" stroke="#A69888" stroke-width="2.5" stroke-linecap="round" opacity="0.55"/>
+                <!-- Eyes -->
+                <g class="scout-eyes">
+                  <ellipse cx="48" cy="52" rx="6.5" ry="7" fill="#F5EFE6"/>
+                  <ellipse cx="72" cy="52" rx="6.5" ry="7" fill="#F5EFE6"/>
+                  <circle id="scoutPupilLeft" class="scout-pupil" cx="48" cy="52" r="3" fill="#161412"/>
+                  <circle id="scoutPupilRight" class="scout-pupil" cx="72" cy="52" r="3" fill="#161412"/>
+                </g>
+                <!-- Smile -->
+                <path d="M51 67 Q60 73 69 67" fill="none" stroke="#D4C8B8" stroke-width="2.4" stroke-linecap="round"/>
+                <!-- Hands that cover eyes when password is focused -->
+                <g class="scout-hand scout-hand-left">
+                  <rect x="36" y="42" width="20" height="20" rx="8" fill="#D96B27" stroke="#161412" stroke-width="1.5"/>
+                  <line x1="42" y1="45" x2="42" y2="57" stroke="#161412" stroke-width="1.3" stroke-linecap="round" opacity="0.45"/>
+                  <line x1="48" y1="45" x2="48" y2="57" stroke="#161412" stroke-width="1.3" stroke-linecap="round" opacity="0.45"/>
+                </g>
+                <g class="scout-hand scout-hand-right">
+                  <rect x="64" y="42" width="20" height="20" rx="8" fill="#D96B27" stroke="#161412" stroke-width="1.5"/>
+                  <line x1="72" y1="45" x2="72" y2="57" stroke="#161412" stroke-width="1.3" stroke-linecap="round" opacity="0.45"/>
+                  <line x1="78" y1="45" x2="78" y2="57" stroke="#161412" stroke-width="1.3" stroke-linecap="round" opacity="0.45"/>
+                </g>
+              </svg>
+            </div>
+
+            <div class="scout-copy">
+              <h2 id="authModalTitle">Claim Booth Pass</h2>
+              <p id="authModalSub" class="modal-sub">Unlock all 20-track searches, full songs, official video, Weekly Picks, and Lyrics Studio.</p>
+            </div>
+          </div>
+
+          <div class="member-preview-strip" aria-live="polite">
+            <span class="member-preview-label" id="boothPassPreviewName">Guest Listener</span>
+            <span class="member-preview-tier mono-num" id="boothPassPreviewTier">Full-Song Pass · +0 Pocket</span>
+          </div>
+
+          <div class="auth-mode-tabs">
+            <button type="button" id="tabRegisterBtn" class="seg-btn active" onclick="switchAuthMode('register')">Join Record Club</button>
+            <button type="button" id="tabLoginBtn" class="seg-btn" onclick="switchAuthMode('login')">Sign In</button>
+          </div>
+
+          <button type="button" id="googleAuthBtn" class="btn-secondary google-auth-btn" onclick="signInWithGoogleFirebase()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M21.8 12.23c0-.72-.06-1.41-.19-2.08H12v3.93h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.5Z" fill="#e8823f"/>
+              <path d="M12 22c2.76 0 5.07-.91 6.76-2.47l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.92-1.8-5.73-4.22H2.86v2.65A10 10 0 0 0 12 22Z" fill="#5c7a52"/>
+              <path d="M6.27 13.73A6.02 6.02 0 0 1 5.95 12c0-.6.11-1.19.32-1.73V7.62H2.86A10 10 0 0 0 2 12c0 1.61.39 3.14 1.07 4.38l3.2-2.65Z" fill="#c6923a"/>
+              <path d="M12 5.98c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.92 14.75 2 12 2A10 10 0 0 0 2.86 7.62l3.41 2.65C7.08 7.78 9.34 5.98 12 5.98Z" fill="#d96b27"/>
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <div class="auth-divider"><span>or use email</span></div>
+
+          <form id="authForm" onsubmit="submitAuthForm(event)">
+            <div id="nameFieldGroup" class="form-group">
+              <label for="authName">Member Name</label>
+              <input id="authName" type="text" placeholder="Jones" maxlength="80" autocomplete="name" oninput="updateBoothPassPreview()">
+            </div>
+            <div class="form-group">
+              <label for="authEmail">Email Address</label>
+              <input id="authEmail" type="email" placeholder="you@example.com" required maxlength="254" autocomplete="email" oninput="updateBoothPassPreview()">
+            </div>
+            <div class="form-group">
+              <label for="authPassword">Password (min 6 characters)</label>
+              <input id="authPassword" type="password" placeholder="••••••••" required minlength="6" autocomplete="current-password">
+            </div>
+
+            <div id="authErrorMsg" class="auth-error hidden"></div>
+            <div id="authSuccessMsg" class="auth-success hidden"></div>
+
+            <button type="submit" id="authSubmitBtn" class="btn-primary auth-submit-btn">Claim Booth Pass &amp; Unlock Catalog</button>
+          </form>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- MEMBER MODE: Unlocked Full Workspace & Balanced Dual-Mode Listening Deck -->
+  <main id="memberWorkspace" class="workspace hidden">
+    <section class="main-column">
+      <!-- Search & Genre Picks Front-and-Center -->
       <div class="command-header">
         <div class="command-title-row">
-          <h1>Catalog Search, Weekly Radar &amp; Synced Lyrics</h1>
-          <span id="accessTierStatus" class="tier-text">Guest Mode · 30s Previews (<a href="#auth" onclick="openAuthModal('register'); return false;">Register for Full Songs</a>)</span>
+          <h1>Catalog &amp; Listening Room</h1>
+          <span id="accessTierStatus" class="tier-text member-active">Verified Member · Full-length booth &amp; video access</span>
         </div>
 
         <div class="search-command-stack">
           <div class="search-bar">
-            <input id="query" type="search" placeholder="Search artist, song, genre, or album (e.g. Daft Punk, Kendrick Lamar, Radiohead)..." onkeydown="if(event.key==='Enter') search()">
-            <button type="button" class="btn-primary search-submit-btn" onclick="search()">Search Catalog</button>
+            <input id="query" type="search" aria-label="Search music catalog" placeholder="Search artist, song, genre, or album (e.g. Daft Punk, Sade, Tame Impala)..." onkeydown="if(event.key==='Enter') search()">
+            <button type="button" class="btn-primary search-submit-btn" onclick="search()">Search</button>
           </div>
 
-          <div class="quick-curations" role="group" aria-label="Search categories and artist curations">
-            <span class="curation-label">Search Categories:</span>
+          <div class="quick-curations" role="group" aria-label="Genre and artist shortcuts">
+            <span class="curation-label">Crate Picks:</span>
             <button type="button" class="curation-btn" onclick="quickSearch('Daft Punk')">Daft Punk</button>
             <button type="button" class="curation-btn" onclick="quickSearch('The Weeknd')">The Weeknd</button>
             <button type="button" class="curation-btn" onclick="quickSearch('Tame Impala')">Tame Impala</button>
@@ -89,26 +243,31 @@
         </div>
       </div>
 
-      <!-- VIEW 1: DISCOVER CATALOG (with compact 2-col grid, compact rows toggle & side-by-side Split Lyrics drawer) -->
+      <!-- VIEW 1: DISCOVER CATALOG -->
       <div id="view-discover" class="view-section">
         <div class="results-toolbar">
           <div class="toolbar-left">
-            <span class="results-count mono-num" id="resultsCount">No results yet</span>
-            <span class="toolbar-sep" aria-hidden="true">·</span>
-            <button type="button" id="splitLyricsToggleBtn" class="btn-ghost btn-sm" onclick="toggleSplitLyricsPane()">Split Lyrics Reader: Off</button>
+            <span class="results-count mono-num" id="resultsCount">Ready to dig</span>
+            <div id="crateFilterChips" class="crate-filter-chips" role="group" aria-label="Filter catalog list">
+              <button type="button" class="filter-chip-btn active" data-chip="all" onclick="setDiscoverFilterChip('all')">All</button>
+              <button type="button" class="filter-chip-btn" data-chip="in-crate" onclick="setDiscoverFilterChip('in-crate')">In Crate</button>
+              <button type="button" class="filter-chip-btn" data-chip="playable" onclick="setDiscoverFilterChip('playable')">Playable</button>
+            </div>
+            <button type="button" id="splitLyricsToggleBtn" class="btn-ghost btn-sm" onclick="toggleSplitLyricsPane()">Split Lyrics: Off</button>
           </div>
 
           <div class="toolbar-controls">
-            <input id="filterInput" type="search" placeholder="Filter loaded tracks..." oninput="filterResults()">
+            <input id="filterInput" type="search" aria-label="Filter loaded tracks" placeholder="Filter (/)..." oninput="filterResults()">
             <select id="sortSelect" aria-label="Sort results" onchange="filterResults()">
               <option value="default">Sort: Relevance</option>
-              <option value="year-desc">Sort: Newest First</option>
-              <option value="year-asc">Sort: Oldest First</option>
-              <option value="duration-desc">Sort: Longest Track</option>
+              <option value="year-desc">Sort: Newest</option>
+              <option value="year-asc">Sort: Oldest</option>
+              <option value="duration-desc">Sort: Longest</option>
+              <option value="title-asc">Sort: Title A–Z</option>
             </select>
-            <div class="density-switcher" role="group" aria-label="Result layout density">
-              <button type="button" id="densityGridBtn" class="seg-btn active" onclick="setTrackDensity('grid')" title="2-Column Studio Grid">2-Col Grid</button>
-              <button type="button" id="densityCompactBtn" class="seg-btn" onclick="setTrackDensity('compact')" title="Ultra-Compact Single-Line Rows">Compact Rows</button>
+            <div class="density-switcher" role="group" aria-label="Result layout mode">
+              <button type="button" id="densityGridBtn" class="seg-btn active" onclick="setTrackDensity('grid')" title="Tactile Sleeves Grid">Sleeves</button>
+              <button type="button" id="densityCompactBtn" class="seg-btn" onclick="setTrackDensity('compact')" title="Fast Crate-Digging Rows">Rows</button>
             </div>
             <label class="toggle-label">
               <input type="checkbox" id="autoPlayToggle" checked>
@@ -119,90 +278,90 @@
 
         <div id="artistSpotlight" class="artist-spotlight hidden" aria-live="polite"></div>
 
-        <!-- Discover Workspace: supports side-by-side Results + Split Lyrics Reader with independent scrolling -->
+        <!-- Single-Page Flow: Airy Grid with Zero Inner Scroll Trap -->
         <div id="discoverSplitLayout" class="discover-split-layout">
-          <div class="catalog-scroll-pane">
+          <div class="catalog-flow-pane">
             <div id="results" class="track-list grid-density"></div>
           </div>
 
           <aside id="inlineLyricsDrawer" class="inline-lyrics-drawer hidden" aria-label="Side-by-side lyrics reader">
             <div class="inline-lyrics-top">
               <div class="inline-lyrics-title-wrap">
-                <h3>Side-by-Side Lyrics</h3>
-                <p id="inlineLyricsSub" class="recent-sub">Select a song to read lyrics alongside search results</p>
+                <h3>Liner Notes &amp; Lyrics</h3>
+                <p id="inlineLyricsSub" class="recent-sub">Select a song to read alongside results</p>
               </div>
               <div class="inline-lyrics-actions">
-                <button type="button" class="btn-ghost btn-sm" onclick="switchTab('lyrics')" title="Expand to 2-Column Lyrics Studio">Expand ⤢</button>
-                <button type="button" class="btn-ghost btn-sm" onclick="toggleSplitLyricsPane(false)" title="Close side-by-side lyrics">✕</button>
+                <button type="button" class="btn-ghost btn-sm" onclick="switchTab('lyrics')" title="Expand to Lyrics Studio">Expand ⤢</button>
+                <button type="button" class="btn-ghost btn-sm" onclick="toggleSplitLyricsPane(false)" title="Close reader" aria-label="Close reader">✕</button>
               </div>
             </div>
             <div id="inlineLyricsBody" class="inline-lyrics-body">
-              <div class="lyrics-empty">Click "Lyrics" or play any track to read synced lyrics right next to your search results without losing your place.</div>
+              <div class="lyrics-empty">Click "Lyrics" on any record sleeve to read synced lyrics here.</div>
             </div>
           </aside>
         </div>
       </div>
 
-      <!-- VIEW 2: WEEKLY RECOMMENDATIONS (Activity-Based "For You" + Weekly Global Hits) -->
+      <!-- VIEW 2: WEEKLY RECOMMENDATIONS -->
       <div id="view-weekly" class="view-section hidden">
         <div class="weekly-header-bar">
           <div class="weekly-title-group">
             <div class="weekly-kicker-row">
               <h2>Weekly Recommendations</h2>
-              <span id="weeklyDateLabel" class="mono-num tier-text">Current Week</span>
+              <span id="weeklyDateLabel" class="mono-num tier-text">This Week</span>
             </div>
-            <p id="weeklyBasisSummary" class="quiz-subtitle">Personalized picks tuned to your searches, recently played tracks, and saved crate — paired with this week's top global hits.</p>
+            <p id="weeklyBasisSummary" class="quiz-subtitle">Personalized recommendations from your searches and spins, paired with current global hits.</p>
           </div>
 
           <div class="weekly-controls">
             <div class="segmented-group weekly-filter-tabs" role="group" aria-label="Filter weekly recommendations">
-              <button type="button" id="wkTabAll" class="seg-btn active" onclick="setWeeklyFilter('all')">All Weekly Picks</button>
-              <button type="button" id="wkTabActivity" class="seg-btn" onclick="setWeeklyFilter('activity')">Based on Your Activity (<span id="wkActivityCount" class="mono-num">0</span>)</button>
-              <button type="button" id="wkTabHits" class="seg-btn" onclick="setWeeklyFilter('hits')">Weekly Global Hits (<span id="wkHitsCount" class="mono-num">0</span>)</button>
+              <button type="button" id="wkTabAll" class="seg-btn active" onclick="setWeeklyFilter('all')">All Picks</button>
+              <button type="button" id="wkTabActivity" class="seg-btn" onclick="setWeeklyFilter('activity')">For You (<span id="wkActivityCount" class="mono-num">0</span>)</button>
+              <button type="button" id="wkTabHits" class="seg-btn" onclick="setWeeklyFilter('hits')">Global Hits (<span id="wkHitsCount" class="mono-num">0</span>)</button>
             </div>
-            <button type="button" class="btn-secondary btn-sm" onclick="loadWeeklyRecommendations(true)">↻ Refresh Radar</button>
+            <button type="button" class="btn-secondary btn-sm" onclick="loadWeeklyRecommendations(true)">↻ Refresh</button>
           </div>
         </div>
 
-        <div class="catalog-scroll-pane weekly-scroll-pane">
+        <div class="catalog-flow-pane">
           <div id="weeklyActivitySection" class="weekly-section">
             <div class="weekly-section-head">
-              <h3>Recommended For You · Activity Match</h3>
-              <span id="weeklyActivitySignals" class="meta mono-num">Listening &amp; search signals</span>
+              <h3>Recommended For You</h3>
+              <span id="weeklyActivitySignals" class="meta mono-num">Based on your listening</span>
             </div>
             <div id="weeklyForYouResults" class="track-list grid-density"></div>
           </div>
 
           <div id="weeklyHitsSection" class="weekly-section">
             <div class="weekly-section-head">
-              <h3>Weekly Global Hits · Top Charting Songs</h3>
-              <span class="meta mono-num">Apple Music / iTunes Top Chart</span>
+              <h3>Global Chart Hits</h3>
+              <span class="meta mono-num">Top Songs Chart</span>
             </div>
             <div id="weeklyHitsResults" class="track-list grid-density"></div>
           </div>
         </div>
       </div>
 
-      <!-- VIEW 3: LYRICS STUDIO (2-Column Sheet-Music Layout + Live Line Filter + Click-to-Seek) -->
+      <!-- VIEW 3: LYRICS STUDIO -->
       <div id="view-lyrics" class="view-section hidden">
         <div class="lyrics-main-view">
           <div class="lyrics-main-header">
             <div class="lyrics-title-col">
               <h2>Lyrics Studio</h2>
-              <p id="mainLyricsTrackLabel" class="quiz-subtitle">Select or play any song to read full and time-synced lyrics in a multi-column studio sheet.</p>
+              <p id="mainLyricsTrackLabel" class="quiz-subtitle">Play a track or open Lyrics on any sleeve to read synced verses.</p>
             </div>
             <div class="lyrics-toolbar-controls">
-              <input id="lyricsSearchInput" type="search" placeholder="Filter verse or lyric line..." oninput="filterDisplayedLyrics()">
+              <input id="lyricsSearchInput" type="search" aria-label="Filter lyric lines" placeholder="Filter verse or line..." oninput="filterDisplayedLyrics()">
               <div class="density-switcher" role="group" aria-label="Lyrics column layout">
-                <button type="button" id="lyricsCol2Btn" class="seg-btn active" onclick="setLyricsColumnMode('two-col')">2-Col Sheet (Less Scroll)</button>
+                <button type="button" id="lyricsCol2Btn" class="seg-btn active" onclick="setLyricsColumnMode('two-col')">2-Col Sheet</button>
                 <button type="button" id="lyricsCol1Btn" class="seg-btn" onclick="setLyricsColumnMode('one-col')">1-Col Synced</button>
               </div>
-              <button type="button" id="mainCopyLyricsBtn" class="btn-secondary btn-sm hidden" onclick="copyCurrentLyrics()">Copy Lyrics</button>
+              <button type="button" id="mainCopyLyricsBtn" class="btn-secondary btn-sm hidden" onclick="copyCurrentLyrics()">Copy</button>
               <button type="button" class="btn-ghost btn-sm" onclick="switchTab('discover')">← Catalog</button>
             </div>
           </div>
           <div id="mainLyricsContent" class="lyrics-main-body two-col-sheet">
-            <div class="lyrics-empty">Full and time-synced lyrics fetched via the Go backend (`/lyrics`) appear here automatically in a 2-column sheet layout when you play a song or click "Lyrics" on any track card.</div>
+            <div class="lyrics-empty">Time-synced lyrics appear here automatically when a record plays.</div>
           </div>
         </div>
       </div>
@@ -212,8 +371,8 @@
         <div class="quiz-panel">
           <div class="quiz-header">
             <div>
-              <h2>Blind Audio Listening Quiz</h2>
-              <p class="quiz-subtitle">Listen to the mystery audio clip from your current search pool and identify the track before the clip ends.</p>
+              <h2>Blind Audio Showdown</h2>
+              <p class="quiz-subtitle">Identify the track as the mystery sleeve clears over 30 seconds.</p>
             </div>
             <div class="quiz-scoreboard">
               <div class="score-item">
@@ -224,6 +383,11 @@
                 <span class="score-label">Streak</span>
                 <strong id="quizStreak" class="mono-num">0</strong>
               </div>
+              <div class="score-item">
+                <span class="score-label">Best</span>
+                <strong id="quizBestStreak" class="mono-num">0</strong>
+              </div>
+              <button type="button" class="btn-secondary btn-sm" onclick="shareQuizResultCard()">Share Card</button>
             </div>
           </div>
 
@@ -235,150 +399,170 @@
       <div id="view-crate" class="view-section hidden">
         <div class="crate-header">
           <div>
-            <h2>Your Saved Crate</h2>
-            <p class="crate-subtitle">Bookmark favorite tracks across searches and weekly picks, play them as a continuous mix, or export as an M3U playlist file.</p>
+            <h2>Saved Crate</h2>
+            <p class="crate-subtitle">Flip spines with ← / →, press <strong>d</strong> to dig a random record, or press your crate to M3U &amp; PNG.</p>
           </div>
           <div class="crate-actions">
-            <button type="button" class="btn-secondary" onclick="playAllCrate()">Play Entire Crate</button>
-            <button type="button" class="btn-ghost" onclick="clearCrate()">Clear Crate</button>
+            <button type="button" id="crateDigBtn" class="btn-primary btn-sm" onclick="digRandomRecord()">Dig Random (d)</button>
+            <button type="button" class="btn-secondary btn-sm" onclick="playAllCrate()">Play Crate</button>
+            <button type="button" id="pressM3uBtn" class="btn-secondary btn-sm" onclick="exportCrateM3U()">Press M3U</button>
+            <button type="button" class="btn-secondary btn-sm" onclick="exportCrateCardPNG()">Crate PNG</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="clearCrate()">Clear</button>
           </div>
         </div>
-        <div class="catalog-scroll-pane">
+
+        <div id="cratePressBanner" class="crate-press-banner hidden" role="status" aria-live="polite"></div>
+
+        <div id="crateBrowserWrap" class="crate-browser hidden">
+          <div class="crate-shelf-header">
+            <span class="mono-num crate-shelf-meta" id="crateShelfMeta">Spine 1 of 1</span>
+            <div class="crate-nav-btns">
+              <button type="button" class="btn-ghost btn-sm" onclick="stepCrateSpine(-1)" aria-label="Previous record spine">← Prev</button>
+              <button type="button" class="btn-ghost btn-sm" onclick="stepCrateSpine(1)" aria-label="Next record spine">Next →</button>
+            </div>
+          </div>
+          <div id="crateSpineShelf" class="crate-spine-shelf" role="listbox" aria-label="Saved record spines"></div>
+          <div id="crateSelectedCard" class="crate-selected-card"></div>
+        </div>
+
+        <div class="catalog-flow-pane">
           <div id="crateResults" class="track-list grid-density"></div>
         </div>
       </div>
     </section>
 
+    <!-- Right Column: Balanced Dual-Mode Listening Deck (flex: 1 1 380px) + Compact Collapsible Session Log Underneath -->
     <aside class="studio-sidebar">
-      <div id="recently-played-panel" class="recent-panel">
-        <div class="recent-header">
-          <div>
-            <h3>Recently Played</h3>
-            <p class="recent-sub">Last <span id="recentCountLabel" class="mono-num">0/10</span> songs this session</p>
-          </div>
-          <button type="button" id="clearRecentBtn" class="btn-ghost btn-sm hidden" onclick="clearRecentlyPlayed()">Clear</button>
-        </div>
-        <div id="recentlyPlayedList" class="recent-list">
-          <div class="recent-empty">Songs you listen to during this session appear right here at the top (up to 10 tracks).</div>
-        </div>
-      </div>
-
-      <div class="deck-panel">
+      <div id="deckPanel" class="deck-panel">
         <div class="deck-header">
-          <span id="deckModeLabel" class="deck-kicker">Listening Deck · 30s Preview Mode</span>
-          <span id="deckQueuePos" class="mono-num deck-pos">Idle</span>
-        </div>
-
-        <div class="deck-visual">
-          <div id="deckArtworkWrap" class="deck-artwork-fallback">
-            <svg viewBox="0 0 24 24" width="36" height="36" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true">
-              <circle cx="12" cy="12" r="10"></circle>
-              <circle cx="12" cy="12" r="3"></circle>
-            </svg>
-          </div>
-          <div class="deck-meta">
-            <div id="nowPlaying" class="now-playing">Pick a song to start listening.</div>
-            <div id="deckSubMeta" class="deck-submeta">Guests hear 30s previews. Register to unlock full songs.</div>
+          <span id="deckModeLabel" class="deck-kicker">Vinyl Deck · Full Song</span>
+          <div class="deck-header-right">
+            <button type="button" id="deckNomoToggleBtn" class="nomo-toggle-btn" onclick="toggleNomoMotion()" aria-pressed="false" title="Toggle reduced motion (nomo)">nomo: Off</button>
+            <span id="deckQueuePos" class="mono-num deck-pos">Idle</span>
           </div>
         </div>
 
-        <div id="fullSongSourceToggle" class="source-switcher hidden">
-          <button type="button" id="srcBtnStudio" class="seg-btn active" onclick="switchFullTrackSource('studio')">Full Studio Audio Stream</button>
-          <button type="button" id="srcBtnYoutube" class="seg-btn" onclick="switchFullTrackSource('youtube')">Official Full Song Video</button>
+        <!-- Dual-Mode Deck Switch: Studio Audio (Vinyl) vs Official Video -->
+        <div id="fullSongSourceToggle" class="source-switcher" role="group" aria-label="Deck playback mode">
+          <button type="button" id="srcBtnStudio" class="seg-btn active" onclick="switchFullTrackSource('studio')">Studio Audio</button>
+          <button type="button" id="srcBtnYoutube" class="seg-btn" onclick="switchFullTrackSource('youtube')">Official Video</button>
         </div>
 
-        <div id="youtubeEmbedWrap" class="youtube-embed-wrap studio-audio-hidden">
-          <div id="ytPlayerMount"></div>
+        <!-- Stage Area: Turntable Vinyl Stage OR Official Video Stage -->
+        <div class="deck-stage-frame">
+          <div class="turntable-stage" id="turntableStage">
+            <div class="platter-glow" id="platterGlow"></div>
+            <div class="turntable-platter" id="turntablePlatter" data-speed="1">
+              <div class="vinyl-grooves" aria-hidden="true"></div>
+              <div id="deckArtworkWrap" class="record-center-label">
+                <svg viewBox="0 0 24 24" width="26" height="26" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <circle cx="12" cy="12" r="2.5"></circle>
+                </svg>
+              </div>
+              <div class="spindle-pin" aria-hidden="true"></div>
+            </div>
+
+            <div
+              class="turntable-tonearm"
+              id="turntableTonearm"
+              role="slider"
+              tabindex="0"
+              aria-label="Turntable tonearm — drag or use arrow keys to scrub playback"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+              title="Drag tonearm to scrub"
+            >
+              <div class="tonearm-pivot"></div>
+              <div class="tonearm-rod"></div>
+              <div class="tonearm-headshell"></div>
+            </div>
+          </div>
+
+          <div id="youtubeEmbedWrap" class="youtube-embed-wrap studio-audio-hidden">
+            <div id="ytPlayerMount"></div>
+          </div>
         </div>
 
-        <canvas id="visualizerCanvas" class="visualizer-canvas" width="340" height="52" aria-label="Audio frequency spectrum visualizer"></canvas>
+        <div class="deck-meta-block">
+          <div id="nowPlaying" class="now-playing">Turntable idle — select a sleeve to spin.</div>
+          <div id="deckSubMeta" class="deck-submeta">Member mode ready — drop a needle for full-length playback.</div>
+        </div>
+
+        <canvas id="visualizerCanvas" class="visualizer-canvas" width="380" height="54" aria-label="Audio spectrum visualizer"></canvas>
 
         <div class="scrubber-row">
           <span id="currentTimeLabel" class="mono-num time-label">0:00</span>
           <input id="seekSlider" type="range" min="0" max="100" value="0" step="0.1" aria-label="Seek audio position">
-          <span id="durationTimeLabel" class="mono-num time-label">0:30</span>
+          <span id="durationTimeLabel" class="mono-num time-label">--:--</span>
         </div>
 
         <div class="transport-row">
-          <button type="button" class="transport-btn" onclick="playAdjacentTrack(-1)" title="Previous track in list">⏮ Prev</button>
+          <button type="button" class="transport-btn" onclick="playAdjacentTrack(-1)" title="Previous track (k)">⏮ Prev</button>
           <button type="button" id="masterPlayBtn" class="transport-btn transport-primary" onclick="toggleMasterPlayback()">▶ Play</button>
-          <button type="button" class="transport-btn" onclick="playAdjacentTrack(1)" title="Next track in list">Next ⏭</button>
+          <button type="button" class="transport-btn" onclick="playAdjacentTrack(1)" title="Next track (j)">Next ⏭</button>
         </div>
 
-        <div id="guestUpgradeBanner" class="guest-upgrade-banner">
-          <span>Playing 30-second guest previews.</span>
-          <button type="button" class="link-btn" onclick="openAuthModal('register')">Create free account for full songs →</button>
-        </div>
-
-        <div class="pitch-controls" role="group" aria-label="Vinyl playback speed and pitch">
-          <span class="pitch-label">Vinyl Speed:</span>
-          <div class="segmented-group">
-            <button type="button" class="seg-btn" data-rate="0.85" onclick="setPlaybackSpeed(0.85)">0.85x Slowed</button>
-            <button type="button" class="seg-btn active" data-rate="1" onclick="setPlaybackSpeed(1)">1.0x Studio</button>
-            <button type="button" class="seg-btn" data-rate="1.18" onclick="setPlaybackSpeed(1.18)">1.18x Nightcore</button>
+        <!-- Tactile Hardware Pitch-Fader (Disabled with clear note in Official Video mode) -->
+        <div class="pitch-controls" id="pitchControlsWrap" role="group" aria-label="Turntable pitch and speed selector">
+          <div class="pitch-header-row">
+            <span class="pitch-label">Pitch Fader · <span id="pitchActiveReadout" class="mono-num pitch-active-readout">1.00x</span></span>
+            <button type="button" id="needleDropToggleBtn" class="needle-toggle-btn" onclick="toggleNeedleDropSound()" aria-pressed="false" title="Optional vinyl needle-drop crackle on track start">Needle Drop: Off</button>
           </div>
+          <div class="pitch-hardware-plate" id="pitchHardwarePlate">
+            <div class="pitch-detent-rail" aria-hidden="true"></div>
+            <div class="pitch-switch-bank">
+              <button type="button" class="pitch-notch-btn" data-rate="0.85" onclick="setPlaybackSpeed(0.85)">
+                <span class="pitch-led" aria-hidden="true"></span>
+                <span class="mono-num pitch-val">0.85x</span>
+                <span class="pitch-desc">Slowed</span>
+              </button>
+              <button type="button" class="pitch-notch-btn active" data-rate="1" onclick="setPlaybackSpeed(1)">
+                <span class="pitch-led" aria-hidden="true"></span>
+                <span class="mono-num pitch-val">1.0x</span>
+                <span class="pitch-desc">Studio</span>
+              </button>
+              <button type="button" class="pitch-notch-btn" data-rate="1.18" onclick="setPlaybackSpeed(1.18)">
+                <span class="pitch-led" aria-hidden="true"></span>
+                <span class="mono-num pitch-val">1.18x</span>
+                <span class="pitch-desc">Fast</span>
+              </button>
+            </div>
+          </div>
+          <p id="pitchVideoNote" class="pitch-video-note hidden">Speed &amp; pitch fader disabled in Official Video mode.</p>
         </div>
+
+        <div id="keyboardRemoteLegend" class="keyboard-legend" aria-label="Keyboard shortcuts">
+          <span><kbd>Space</kbd> Play</span>
+          <span><kbd>j</kbd>/<kbd>k</kbd> Track</span>
+          <span><kbd>/</kbd> Filter</span>
+          <span><kbd>d</kbd> Dig</span>
+        </div>
+      </div>
+
+      <!-- Compact Collapsible Session Log Underneath -->
+      <div id="recently-played-panel" class="recent-panel is-collapsed">
+        <div class="recent-header">
+          <button type="button" id="recentAccordionBtn" class="recent-toggle-btn" aria-expanded="false" aria-controls="recentlyPlayedList" onclick="toggleSessionLog()">
+            <span class="recent-toggle-text">
+              <span class="recent-title-heading">Played This Session</span>
+              <span class="recent-sub" id="recentSubText">No tracks played yet</span>
+            </span>
+            <span class="recent-chevron mono-num" id="recentChevron" aria-hidden="true">▾</span>
+          </button>
+          <button type="button" id="clearRecentBtn" class="btn-ghost btn-sm hidden" onclick="clearRecentlyPlayed()">Clear</button>
+        </div>
+        <div id="recentlyPlayedList" class="recent-list hidden"></div>
       </div>
     </aside>
   </main>
 
-  <!-- Authentication Modal (Firebase Auth + Email Verification Acknowledgment Link) -->
-  <div id="authModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
-    <div class="modal-card">
-      <div class="modal-header">
-        <div>
-          <h2 id="authModalTitle">Create Account for Full Songs</h2>
-          <p id="authModalSub" class="modal-sub">Register with a real email address via Firebase Authentication. We will send an acknowledgment &amp; verification link to confirm your account and unlock full-length songs.</p>
-        </div>
-        <button type="button" class="btn-ghost btn-sm" onclick="closeAuthModal()">✕</button>
-      </div>
-
-      <div class="auth-mode-tabs">
-        <button type="button" id="tabRegisterBtn" class="seg-btn active" onclick="switchAuthMode('register')">Create Account</button>
-        <button type="button" id="tabLoginBtn" class="seg-btn" onclick="switchAuthMode('login')">Sign In</button>
-      </div>
-
-      <button type="button" id="googleAuthBtn" class="btn-secondary google-auth-btn" onclick="signInWithGoogleFirebase()">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M21.8 12.23c0-.72-.06-1.41-.19-2.08H12v3.93h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.5Z" fill="#38bdf8"/>
-          <path d="M12 22c2.76 0 5.07-.91 6.76-2.47l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.92-1.8-5.73-4.22H2.86v2.65A10 10 0 0 0 12 22Z" fill="#10b981"/>
-          <path d="M6.27 13.73A6.02 6.02 0 0 1 5.95 12c0-.6.11-1.19.32-1.73V7.62H2.86A10 10 0 0 0 2 12c0 1.61.39 3.14 1.07 4.38l3.2-2.65Z" fill="#f59e0b"/>
-          <path d="M12 5.98c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.92 14.75 2 12 2A10 10 0 0 0 2.86 7.62l3.41 2.65C7.08 7.78 9.34 5.98 12 5.98Z" fill="#f43f5e"/>
-        </svg>
-        <span>Continue with Google (Firebase Verified Email)</span>
-      </button>
-
-      <div class="auth-divider"><span>or register with email &amp; verification link</span></div>
-
-      <form id="authForm" onsubmit="submitAuthForm(event)">
-        <div id="nameFieldGroup" class="form-group">
-          <label for="authName">Display Name</label>
-          <input id="authName" type="text" placeholder="Alex Rivera" maxlength="80" autocomplete="name">
-        </div>
-        <div class="form-group">
-          <label for="authEmail">Real Email Address</label>
-          <input id="authEmail" type="email" placeholder="you@example.com" required maxlength="254" autocomplete="email">
-        </div>
-        <div class="form-group">
-          <label for="authPassword">Password (min 6 characters for Firebase Auth)</label>
-          <input id="authPassword" type="password" placeholder="••••••••" required minlength="6" autocomplete="current-password">
-        </div>
-
-        <div id="authErrorMsg" class="auth-error hidden"></div>
-        <div id="authSuccessMsg" class="auth-success hidden"></div>
-
-        <button type="submit" id="authSubmitBtn" class="btn-primary auth-submit-btn">Create Account &amp; Send Verification Link</button>
-      </form>
-
-      <details class="firebase-provider-note">
-        <summary>Account Verification &amp; Sign-In Options</summary>
-        <p>You can sign in with Google or register with any valid email address. SonicCrate automatically generates an acknowledgment verification link upon registration so you can confirm your account and unlock full-length songs.</p>
-      </details>
-    </div>
-  </div>
+  <!-- Quiet Studio Notification Toast -->
+  <div id="studioToast" class="studio-toast hidden" role="status" aria-live="polite"></div>
 
   <footer class="footer-note">
-    <span>@2026 all rights reserved # Sonic_Crate.enjoy</span>
+    <span>© 2026 SonicCrate · All rights reserved</span>
   </footer>
 
   <script src="https://www.youtube.com/iframe_api" async></script>
