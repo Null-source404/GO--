@@ -13,6 +13,33 @@ let discoverFilterChip = 'all'; // 'all' | 'in-crate' | 'playable'
 let splitLyricsActive = false;
 let lyricsColumnMode = 'two-col'; // 'two-col' | 'one-col'
 
+// Fresh Initial Catalog Shuffle State
+const CATALOG_DISCOVERY_SEEDS = [
+  'Khruangbin',
+  'Sade',
+  'Kaytranada',
+  'Parcels',
+  'Frank Ocean',
+  'Tame Impala',
+  'Nujabes',
+  'Daft Punk',
+  'Men I Trust',
+  'The Weeknd',
+  'Anderson Paak',
+  'Fleetwood Mac',
+  'BadBadNotGood',
+  'Disclosure',
+  'Thundercat',
+  'L Imperatrice',
+  'Jungle',
+  'Blood Orange',
+  'Tom Misch',
+  'Kendrick Lamar',
+];
+const LAST_CATALOG_SEEDS_KEY = 'sonic_crate_last_catalog_seeds_v1';
+const LAST_CATALOG_TRACKS_KEY = 'sonic_crate_last_catalog_tracks_v1';
+let initialCatalogPromise = null;
+
 // Weekly Recommendations State
 let weeklyForYouTracks = [];
 let weeklyHitsTracks = [];
@@ -1048,8 +1075,11 @@ function updateAuthUI() {
     }
     if (allTracks.length === 0) {
       const queryInput = document.getElementById('query');
-      if (queryInput && !queryInput.value) queryInput.value = 'Daft Punk';
-      search();
+      if (queryInput && queryInput.value.trim()) {
+        search();
+      } else {
+        loadInitialCatalogMix(false);
+      }
     }
     loadWeeklyRecommendations(false);
   } else {
@@ -3795,9 +3825,121 @@ function quickSearch(term) {
   }
 }
 
+function readStoredStringSet(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function writeStoredStringArray(storageKey, values) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify([...values]));
+  } catch (_) {}
+}
+
+async function loadInitialCatalogMix(forceFresh = false) {
+  const resultsEl = document.getElementById('results');
+  if (!resultsEl) return;
+
+  if (!forceFresh && initialCatalogPromise) {
+    return initialCatalogPromise;
+  }
+
+  const queryInput = document.getElementById('query');
+  if (forceFresh && queryInput) {
+    queryInput.value = '';
+  }
+
+  const shuffleBtn = document.getElementById('shuffleCatalogBtn');
+  if (shuffleBtn) shuffleBtn.disabled = true;
+
+  if (forceFresh) {
+    stopOtherAudio(null);
+    stopYtEngine();
+    updateNowPlaying('', '');
+    closeArtistSpotlight();
+  }
+
+  showSkeletonCards('results', 6);
+
+  const runMix = (async () => {
+    try {
+      const prevSeeds = readStoredStringSet(LAST_CATALOG_SEEDS_KEY);
+      const prevTrackKeys = readStoredStringSet(LAST_CATALOG_TRACKS_KEY);
+
+      const unpickedSeeds = shuffleBoothArray(CATALOG_DISCOVERY_SEEDS).filter(s => !prevSeeds.has(s));
+      const seedPool =
+        unpickedSeeds.length >= 3
+          ? unpickedSeeds
+          : shuffleBoothArray(CATALOG_DISCOVERY_SEEDS);
+      const chosenSeeds = seedPool.slice(0, 3);
+
+      const batches = await Promise.all(
+        chosenSeeds.map(seed =>
+          apiFetch(`/search?q=${encodeURIComponent(seed)}`).catch(() => [])
+        )
+      );
+
+      const deduped = [];
+      const seenKeys = new Set();
+      for (const batch of batches) {
+        if (!Array.isArray(batch)) continue;
+        for (const track of batch) {
+          if (!track || !track.trackName) continue;
+          const k = getTrackKey(track);
+          if (seenKeys.has(k)) continue;
+          seenKeys.add(k);
+          deduped.push(track);
+        }
+      }
+
+      const brandNew = shuffleBoothArray(deduped.filter(t => !prevTrackKeys.has(getTrackKey(t))));
+      const remainder = shuffleBoothArray(deduped.filter(t => prevTrackKeys.has(getTrackKey(t))));
+      const mixed = [...brandNew, ...remainder].slice(0, 20);
+
+      allTracks = mixed;
+      if (chosenSeeds.length) {
+        writeStoredStringArray(LAST_CATALOG_SEEDS_KEY, chosenSeeds);
+      }
+      if (mixed.length) {
+        writeStoredStringArray(
+          LAST_CATALOG_TRACKS_KEY,
+          mixed.map(t => getTrackKey(t))
+        );
+      }
+
+      if (!allTracks.length) {
+        document.getElementById('resultsCount').textContent = 'Ready to dig';
+        resultsEl.innerHTML = '<div class="status">No fresh cuts loaded yet. Try searching an artist above.</div>';
+        return;
+      }
+
+      filterResults();
+      const countEl = document.getElementById('resultsCount');
+      if (countEl && allTracks.length) {
+        countEl.textContent = `Fresh mix · ${countEl.textContent}`;
+      }
+    } catch (error) {
+      resultsEl.innerHTML = `<div class="status error">${escapeHtml(error.message)}</div>`;
+    } finally {
+      initialCatalogPromise = null;
+      if (shuffleBtn) shuffleBtn.disabled = false;
+    }
+  })();
+
+  initialCatalogPromise = runMix;
+  return runMix;
+}
+
 async function search() {
   const query = document.getElementById('query').value.trim();
-  if (!query) return;
+  if (!query) {
+    return loadInitialCatalogMix(true);
+  }
 
   recordActivitySignal({ searchQuery: query });
   switchTab('discover');
