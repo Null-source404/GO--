@@ -70,7 +70,10 @@
             <h1>Test Three Cuts Before You Claim Your Pass</h1>
             <p class="booth-lead">Spin a 15-second vinyl hook from any mood sleeve below. When the needle lifts, claim your Booth Pass to unlock the full 20-track catalog, synced lyrics, and full-length playback.</p>
           </div>
-          <button type="button" id="guestNomoToggleBtn" class="nomo-toggle-btn" onclick="toggleNomoMotion()" aria-pressed="false" title="Toggle reduced motion (nomo)">nomo: Off</button>
+          <div class="booth-hero-actions">
+            <button type="button" id="shuffleBoothBtn" class="nomo-toggle-btn" onclick="loadGuestBoothCuts(true)" title="Shuffle a fresh trio of booth cuts">↻ Shuffle Cuts</button>
+            <button type="button" id="guestNomoToggleBtn" class="nomo-toggle-btn" onclick="toggleNomoMotion()" aria-pressed="false" title="Toggle reduced motion (nomo)">nomo: Off</button>
+          </div>
         </div>
 
         <!-- Live Mini Booth Platter & Tonearm (Tied to actual 15s hook state) -->

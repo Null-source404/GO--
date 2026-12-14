@@ -2432,6 +2432,14 @@ audio.preview-audio {
   max-width: 62ch;
 }
 
+.booth-hero-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
 .booth-kicker {
   display: block;
   font-size: 0.72rem;

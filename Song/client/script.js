@@ -71,27 +71,90 @@ const GUEST_MOOD_SLOTS = [
   {
     id: 'groove',
     mood: 'Warm Analog Groove',
-    query: 'Daft Punk Something About Us',
-    fallbackQuery: 'Daft Punk',
+    queries: [
+      'Khruangbin',
+      'L Imperatrice',
+      'Daft Punk Discovery',
+      'Air Moon Safari',
+      'Jamiroquai',
+      'Tame Impala',
+      'Jungle',
+    ],
   },
   {
     id: 'latenight',
     mood: 'Late-Night Synth / Soul',
-    query: 'Sade No Ordinary Love',
-    fallbackQuery: 'Sade',
+    queries: [
+      'Sade',
+      'Frank Ocean',
+      'Blood Orange',
+      'Sampha',
+      'Portishead',
+      'FKA twigs',
+      'The Internet',
+    ],
   },
   {
     id: 'upbeat',
     mood: 'Upbeat Rhythm',
-    query: 'Parcels Tieduprightnow',
-    fallbackQuery: 'Kaytranada',
+    queries: [
+      'Parcels',
+      'Kaytranada',
+      'Disclosure',
+      'Anderson Paak',
+      'Chromeo',
+      'Roosevelt',
+      'Purple Disco Machine',
+    ],
+  },
+  {
+    id: 'jazzhop',
+    mood: 'Velvet Jazz-Hop',
+    queries: [
+      'Nujabes',
+      'BadBadNotGood',
+      'FKJ',
+      'Tom Misch',
+      'Robert Glasper',
+      'Masego',
+      'Thundercat',
+    ],
+  },
+  {
+    id: 'disco',
+    mood: 'Midnight Disco & Funk',
+    queries: [
+      'Chic',
+      'Earth Wind Fire',
+      'Jamiroquai Virtual Insanity',
+      'Daft Punk Random Access Memories',
+      'Kool The Gang',
+      'Breakbot',
+      'Tuxedo',
+    ],
+  },
+  {
+    id: 'indie',
+    mood: 'Sun-Faded Indie',
+    queries: [
+      'Men I Trust',
+      'Mac DeMarco',
+      'Unknown Mortal Orchestra',
+      'Toro y Moi',
+      'Beach House',
+      'Crumb',
+      'Phoebe Bridgers',
+    ],
   },
 ];
+const GUEST_BOOTH_CARD_COUNT = 3;
 const POCKET_CRATE_KEY = 'sonic_crate_pocket_v1';
+const LAST_BOOTH_TRACKS_KEY = 'sonic_crate_last_booth_keys_v1';
 const MAX_POCKET_CRATE = 3;
 const BOOTH_HOOK_LIMIT = 15;
 let pocketCrate = loadPocketCrateFromStorage();
 let boothMoodTracks = [];
+let boothLoadPromise = null;
 let boothActiveSlotId = '';
 let boothLiftedSlots = new Set();
 let boothAudio = null;
@@ -1564,33 +1627,105 @@ function triggerBoothNeedleLift(slotId) {
   renderBoothMoodSleeves();
 }
 
-async function loadGuestBoothCuts() {
+function shuffleBoothArray(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function loadPreviousBoothKeys() {
+  try {
+    const raw = localStorage.getItem(LAST_BOOTH_TRACKS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function savePreviousBoothKeys(keys) {
+  try {
+    localStorage.setItem(LAST_BOOTH_TRACKS_KEY, JSON.stringify([...keys]));
+  } catch (_) {}
+}
+
+async function loadGuestBoothCuts(forceReshuffle = false) {
   const container = document.getElementById('boothMoodSleeves');
   if (!container) return;
-  if (boothMoodTracks.length === GUEST_MOOD_SLOTS.length) {
-    renderBoothMoodSleeves();
-    return;
+
+  if (!forceReshuffle) {
+    if (boothMoodTracks.length === GUEST_BOOTH_CARD_COUNT) {
+      renderBoothMoodSleeves();
+      return;
+    }
+    if (boothLoadPromise) {
+      return boothLoadPromise;
+    }
+  } else {
+    stopBoothAudio(false);
+    boothLiftedSlots.clear();
+    boothMoodTracks = [];
   }
 
-  container.innerHTML = '<div class="sampler-loading">Warming up three mood cuts...</div>';
-  try {
-    const results = await Promise.all(
-      GUEST_MOOD_SLOTS.map(async slot => {
-        let list = await apiFetch(`/search?q=${encodeURIComponent(slot.query)}`).catch(() => []);
-        let picked = (Array.isArray(list) ? list : []).find(t => t.previewUrl && t.trackName);
-        if (!picked && slot.fallbackQuery) {
-          list = await apiFetch(`/search?q=${encodeURIComponent(slot.fallbackQuery)}`).catch(() => []);
-          picked = (Array.isArray(list) ? list : []).find(t => t.previewUrl && t.trackName);
+  const shuffleBtn = document.getElementById('shuffleBoothBtn');
+  if (shuffleBtn) shuffleBtn.disabled = true;
+  container.innerHTML = '<div class="sampler-loading">Shuffling three fresh mood cuts...</div>';
+
+  const runLoad = (async () => {
+    try {
+      const previousKeys = loadPreviousBoothKeys();
+      const chosenSlots = shuffleBoothArray(GUEST_MOOD_SLOTS).slice(0, GUEST_BOOTH_CARD_COUNT);
+
+      const candidatesPerSlot = await Promise.all(
+        chosenSlots.map(async slot => {
+          const queryOrder = shuffleBoothArray(slot.queries);
+          for (const q of queryOrder.slice(0, 3)) {
+            const list = await apiFetch(`/search?q=${encodeURIComponent(q)}`).catch(() => []);
+            const playable = (Array.isArray(list) ? list : []).filter(t => t && t.previewUrl && t.trackName);
+            if (playable.length) {
+              return { slot, playable };
+            }
+          }
+          return { slot, playable: [] };
+        })
+      );
+
+      const usedKeys = new Set();
+      const pickedEntries = [];
+      for (const { slot, playable } of candidatesPerSlot) {
+        if (!playable.length) continue;
+        const freshPool = playable.filter(t => {
+          const k = getTrackKey(t);
+          return !usedKeys.has(k) && !previousKeys.has(k);
+        });
+        const fallbackPool = playable.filter(t => !usedKeys.has(getTrackKey(t)));
+        const sourcePool = freshPool.length ? freshPool : fallbackPool.length ? fallbackPool : playable;
+        const topSlice = sourcePool.slice(0, Math.min(8, sourcePool.length));
+        const picked = topSlice[Math.floor(Math.random() * topSlice.length)];
+        if (picked) {
+          usedKeys.add(getTrackKey(picked));
+          pickedEntries.push({ slot, track: picked });
         }
-        return picked ? { slot, track: picked } : null;
-      })
-    );
+      }
 
-    boothMoodTracks = results.filter(Boolean);
-    renderBoothMoodSleeves();
-  } catch (_) {
-    container.innerHTML = '<div class="sampler-loading">Unable to load booth cuts right now.</div>';
-  }
+      boothMoodTracks = pickedEntries;
+      if (usedKeys.size) {
+        savePreviousBoothKeys(usedKeys);
+      }
+      renderBoothMoodSleeves();
+    } catch (_) {
+      container.innerHTML = '<div class="sampler-loading">Unable to load booth cuts right now.</div>';
+    } finally {
+      boothLoadPromise = null;
+      if (shuffleBtn) shuffleBtn.disabled = false;
+    }
+  })();
+
+  boothLoadPromise = runLoad;
+  return runLoad;
 }
 
 function renderBoothMoodSleeves() {

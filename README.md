@@ -2,7 +2,7 @@
 
 A lightweight, fast media search and music discovery studio built in Go that interfaces with Apple's public iTunes Search API, Apple's Top Songs RSS Chart, and LRCLIB's synced lyrics catalog. Built to explore Go's concurrency (`sync.WaitGroup` goroutines), strict typing, session authentication, and zero-dependency compilation.
 
-![App Screenshot](Song/screenshot-2026-08-04.png)
+![SonicCrate Sampling Booth & Claim Pass Preview](Song/screenshot-2026-12-14.png)
 
 ## Features
 
@@ -11,8 +11,9 @@ A lightweight, fast media search and music discovery studio built in Go that int
   - **Record Shop Counter Bar (Single-Row Top Nav):** Features the `Fraunces` serif brand mark (`SonicCrate`), five core views (`Discover`, `Weekly Picks`, `Lyrics Studio`, `Blind Quiz`, `Saved Crate (N)` with monospace badge), and a single compact top-right account/mode action (`Claim Booth Pass` in Guest Mode or `<Name> · Full Song` / `<Name> · Verify` for members). Secondary utilities—email verification actions, **Export Crate (.m3u)**, **Press Crate Card (PNG)**, **`nomo` Motion Toggle**, and **Sign Out**—live quietly inside a click-to-open `#accountPopover` rather than loud stacked top banners, backed by bottom-right toast notifications (`#studioToast`).
   - **Airier Discovery & Crate Grid (`Sleeves` / `Rows` + Crate Chips):** Generously spaced grid (`minmax(260px, 1fr)`, `28px` gaps) with tactile `84x84` record sleeves, state-driven peeking vinyl discs (sliding out only when active/playing/hovered), **Crate Filter Chips** (`All`, `In Crate`, `Playable`), `title-asc` / default / `duration` / `year-desc` sorting, single primary play targets (cover & title + `Play`/`Pause` pill), clean `Artist · Year · Duration` metadata, compact crate bookmark button, subtle hover/focus actions (`Lyrics`, `Artist`, `iTunes ↗`), 3D sleeve liner-note flips, and a crisp `Rows` density mode.
   - **Side-by-Side Split Lyrics Reader & 2-Column Lyrics Studio:** Open the in-place **Split Lyrics** reader next to catalog results, or switch to **Lyrics Studio** (`2-Col Sheet` / `1-Col Synced`) with instant line filtering, live playback highlighting, and click-to-seek LRC timestamps.
-- **Gated 3-Record Sampling Booth & Expressive Booth Scout (Guest Mode):**
-  - **Catalog Gated Behind the Booth:** Signed-out guests enter the dedicated **3-Record Sampling Booth** (`Warm Analog Groove`, `Late-Night Synth / Soul`, `Upbeat Rhythm`) while the 20-track catalog, search/filter bars, and full deck stay locked until sign-up or sign-in.
+- **Gated & Shuffled 3-Record Sampling Booth + Expressive Booth Scout (Guest Mode):**
+  - **Catalog Gated Behind the Booth:** Signed-out guests enter the dedicated **3-Record Sampling Booth** while the 20-track catalog, search/filter bars, and full deck stay locked until sign-up or sign-in.
+  - **Shuffled Cuts on Every Open & Refresh:** Rather than showing the same three records on every load, the booth draws from a 6-mood curated pool (`Warm Analog Groove`, `Late-Night Synth / Soul`, `Upbeat Rhythm`, `Velvet Jazz-Hop`, `Midnight Disco & Funk`, `Sun-Faded Indie`), excludes the immediately prior session's tracks, and lets guests re-roll anytime with **↻ Shuffle Cuts**.
   - **15-Second Needle-Lift Hooks:** Auditioning a mood sleeve spins the live booth platter (`0:00 / 0:15`), builds into a smooth fade at `13.2s`, lifts the tonearm (`-30deg`) at `0:15`, and swaps the card overlay to **`Claim Booth Pass`** (with `Replay 15s`).
   - **3-Track Pocket Crate Carryover:** Guests can pocket up to `3` sampled sleeves into a temporary **Pocket Crate (`0 / 3`)** that automatically transfers into their persistent **Saved Crate** the moment they join or sign in.
   - **Booth Scout Mascot with Privacy Reaction:** Paired with the **Claim Booth Pass / Sign In** card, an inline SVG headphone scout tracks cursor movement across the booth and smoothly raises its hands over its eyes whenever the password field receives focus.
@@ -58,7 +59,7 @@ SonicCrate/
 │   │                                # bcrypt + JWT auth (/auth/*), rate limiting, SSRF host validation,
 │   │                                # and concurrent Full-Track resolver (/fulltrack)
 │   ├── go.mod                       # Go module definition
-│   └── screenshot-2026-08-04.png    # Application interface preview
+│   └── screenshot-2026-12-14.png    # Latest SonicCrate Guest Sampling Booth & Claim Pass interface preview
 ├── server.js                        # Node.js Express backend (bcrypt, JWT, helmet, rate-limit, node-cache, SSRF checks)
 ├── package.json                     # Node.js dependencies & scripts (start, dev, build, lint)
 ├── .env.example                     # Safe environment variable template (no real keys committed)
@@ -118,37 +119,46 @@ type Track struct {
 ## Quick Start
 
 ### Prerequisites
-- Go 1.20 or higher installed.
+- **Node.js 20+** (recommended for running `server.js`) **or Go 1.20+** (for `Song/server/main.go`).
 
-### Installation & Run
+### Installation & Run (Node.js — Recommended)
 
-1. **Clone the repository:**
+1. **Clone the repository and install dependencies:**
 
 ```bash
 git clone https://github.com/Null-source404/GO--.git
-cd GO--/Song/server
+cd GO--
+npm install
 ```
 
-2. **Run the web application directly:**
+2. **Start the server:**
 
 ```bash
-go run main.go
+npm start
 ```
 
 3. **Open the application in your browser:**
-   - Visit **http://localhost:8080**
-   - **Discover & Low-Scroll Modes:** Switch between **2-Col Grid** and **Compact Rows** to view more songs at once, or click **Lyrics** on any song in **Discover** to open the **Side-by-Side Split Lyrics Reader** right next to your search results.
-   - **Weekly Picks:** Click **Weekly Picks** in the top navigation bar to explore songs tailored to your in-app activity (**Recommended For You**) alongside **Weekly Global Hits**.
-   - **2-Column Lyrics Studio:** Open **Lyrics Studio** in the top bar to read lyrics in a 2-column sheet layout with instant line filtering and click-to-seek timestamps.
-   - **Guest vs. Full-Song Member Mode:** Play 30-second previews as a guest, or click **Sign In / Register** to unlock complete full-length playback in both **Full Studio Audio Stream** and **Official Full Song Video** modes.
+   - Visit **http://localhost:3000**
+   - **Shuffled Guest Sampling Booth & Claim Pass:** Spin 15-second needle-lift hooks across three freshly shuffled mood sleeves (or hit **↻ Shuffle Cuts** to re-roll), pin up to `3` tracks to your **Pocket Crate**, and claim your **Booth Pass** to unlock the 20-track catalog, full-length playback, and Official Video mode.
+   - **Discover, Crate Chips & Split Lyrics:** Switch between **Sleeves** and **Rows**, filter with **All / In Crate / Playable**, or click **Lyrics** on any card to open the **Side-by-Side Split Lyrics Reader**.
+   - **Weekly Picks & 2-Column Lyrics Studio:** Explore personalized activity picks alongside **Weekly Global Hits**, or open **Lyrics Studio** for filterable, click-to-seek synced lyrics.
 
-4. **(Optional) Query tracks directly from the command line:**
+### Alternative: Run the Go Backend
+
+1. **Navigate to the Go server directory and start:**
+
+```bash
+cd GO--/Song/server
+go run main.go
+```
+
+2. **Visit `http://localhost:8080`**, or query tracks directly from the CLI:
 
 ```bash
 go run main.go -q "Daft Punk"
 ```
 
-5. **Build a standalone executable binary:**
+3. **Build a standalone executable binary:**
 
 ```bash
 go build -o itunes-search main.go
