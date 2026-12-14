@@ -32,6 +32,10 @@ A lightweight, fast media search and music discovery studio built in Go that int
   - **Blind Audio Showdown:** Mystery album artwork progressively sharpens from blurred to clear over a 30-second countdown ring, tracks current and best streaks, and exports a shareable PNG scorecard.
 - **Hardened Session & Upstream Security:** Uses `bcrypt` password hashing, signed 7-day `JWT` Bearer tokens, timing-safe email verification token comparison, rate-limited auth/stream endpoints, bounded TTL caches, `helmet` security headers, and strict upstream URL host/IP validation on `/stream`.
 
+### Member Listening Room, Saved Crate Spines & Vinyl Deck
+
+![SonicCrate Member Listening Room, Saved Crate Spines & Dual-Mode Vinyl Deck](Song/screenshot-listening-room-2026-12-14.png)
+
 ## Tech Stack
 
 - **Backends:** Go (1.20+ with `golang-jwt/jwt/v5`, `x/crypto/bcrypt`, `x/time/rate`) & Node.js Express (`server.js` with `bcryptjs`, `jsonwebtoken`, `helmet`, `express-rate-limit`, `node-cache`, `cors`)
@@ -59,7 +63,8 @@ SonicCrate/
 │   │                                # bcrypt + JWT auth (/auth/*), rate limiting, SSRF host validation,
 │   │                                # and concurrent Full-Track resolver (/fulltrack)
 │   ├── go.mod                       # Go module definition
-│   └── screenshot-2026-12-14.png    # Latest SonicCrate Guest Sampling Booth & Claim Pass interface preview
+│   ├── screenshot-2026-12-14.png    # Guest Sampling Booth & Claim Pass interface preview
+│   └── screenshot-listening-room-2026-12-14.png # Member Listening Room, Saved Crate Spines & Vinyl Deck preview
 ├── server.js                        # Node.js Express backend (bcrypt, JWT, helmet, rate-limit, node-cache, SSRF checks)
 ├── package.json                     # Node.js dependencies & scripts (start, dev, build, lint)
 ├── .env.example                     # Safe environment variable template (no real keys committed)
